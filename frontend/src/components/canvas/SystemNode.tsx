@@ -37,7 +37,7 @@ export const SystemNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
       <div className="p-3">
         <textarea
-          className="w-full h-20 bg-slate-950/60 border border-white/5 rounded-md p-2 text-xs text-slate-300 font-sans resize-none focus:outline-none focus:border-emerald-500/50 leading-relaxed"
+          className="nodrag nowheel w-full h-20 bg-slate-950/60 border border-white/5 rounded-md p-2 text-xs text-slate-300 font-sans resize-none focus:outline-none focus:border-emerald-500/50 leading-relaxed"
           value={content}
           onChange={(e) => updateNodeData(id, { content: e.target.value })}
           placeholder="System instructions & persona..."

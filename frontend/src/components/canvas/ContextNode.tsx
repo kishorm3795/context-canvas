@@ -1,12 +1,14 @@
 import React from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { FileText, VolumeX, Volume2, Hash, Sparkles } from 'lucide-react';
+import { FileText, VolumeX, Volume2, Hash, Sparkles, GitFork, Trash2 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import type { TokenHighlight } from '../../types/graph';
 
 export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const toggleMute = useGraphStore((s) => s.toggleMute);
   const updateNodeData = useGraphStore((s) => s.updateNodeData);
+  const forkNode = useGraphStore((s) => s.forkNode);
+  const deleteNode = useGraphStore((s) => s.deleteNode);
 
   const title = (data.title as string) || 'Context Chunk';
   const content = (data.content as string) || '';
@@ -52,7 +54,7 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           <button
             onClick={() => toggleMute(id)}
             title={isMuted ? 'Unmute Context Node' : 'Mute Context Node'}
-            className={`p-1 rounded transition-colors ${
+            className={`nodrag p-1 rounded transition-colors ${
               isMuted
                 ? 'bg-rose-500/20 text-rose-400 hover:bg-rose-500/30'
                 : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
@@ -60,12 +62,28 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           >
             {isMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
           </button>
+
+          <button
+            onClick={() => void forkNode(id)}
+            title="Fork Context Branch"
+            className="nodrag p-1 rounded bg-slate-800 text-slate-400 hover:bg-purple-500/20 hover:text-purple-300 transition-colors"
+          >
+            <GitFork className="w-3 h-3" />
+          </button>
+
+          <button
+            onClick={() => deleteNode(id)}
+            title="Delete Context Node"
+            className="nodrag p-1 rounded bg-slate-800 text-slate-400 hover:bg-rose-500/20 hover:text-rose-400 transition-colors"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
         </div>
       </div>
 
       <div className="p-3 space-y-2.5">
         <textarea
-          className="w-full h-20 bg-slate-950/60 border border-white/5 rounded-md p-2 text-xs text-slate-300 font-sans resize-none focus:outline-none focus:border-amber-500/50 leading-relaxed"
+          className="nodrag nowheel w-full h-20 bg-slate-950/60 border border-white/5 rounded-md p-2 text-xs text-slate-300 font-sans resize-none focus:outline-none focus:border-amber-500/50 leading-relaxed"
           value={content}
           onChange={(e) => updateNodeData(id, { content: e.target.value })}
           placeholder="Retrieved context chunk or document..."
@@ -83,7 +101,7 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               value={weight}
               disabled={isMuted}
               onChange={(e) => updateNodeData(id, { weight: parseFloat(e.target.value) })}
-              className="w-20 h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-400 disabled:opacity-50"
+              className="nodrag w-20 h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-400 disabled:opacity-50"
             />
             <span className="w-8 text-right text-slate-300 font-medium">{weight.toFixed(2)}</span>
           </div>
