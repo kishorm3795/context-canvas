@@ -55,6 +55,19 @@ Loom splits into:
   - `InspectorDrawer`: Collapsible assembled prompt and node breakdown inspector
 - **Design System:** Full specification in `design-system.md` adhering to Dark Obsidian Glassmorphism and technical HUD aesthetics.
 
+## 2.1 Implemented Phase 2 (Diff / Fork Nodes & SQLite Snapshot Ledger)
+
+- **SQLite Snapshot & Branch Ledger (`backend/app/ledger.py`):**
+  - Persists immutable DAG snapshots (`nodes`, `edges`, edge handles, parent lineage, branch names, and token budgets) in SQLite (`backend/data/loom_ledger.db` or `LOOM_DB_PATH`).
+  - Exposes `/api/snapshots`, `/api/snapshots/{id}`, `/api/snapshots/{id}/fork`, and `/api/snapshots/diff` endpoints for committing, restoring, forking branches, and diffing snapshots against saved states or the live canvas.
+- **Branch Diff & Semantic Similarity Engine (`backend/app/diff_engine.py`):**
+  - Computes inline word/line diff hunks (`equal`, `insert`, `delete`), token deltas, unique added/removed terms, and composite semantic similarity scores via `POST /api/diff`.
+  - Upgraded `DAGCompiler` (`backend/app/graph_compiler.py`) to exclude `diff_fork` sinks from prompt injection and compute isolated `branch_compilations` per `llm_runner` ancestor subgraph.
+- **Frontend Diff, Memory & Ledger HUD (`frontend/src/`):**
+  - `DiffForkNode`: Dual-input (`branch_a` / `branch_b`) violet comparison node supporting unified inline diff & split A/B views, word/line granularity, Output vs. Compiled Prompt modes, and semantic similarity telemetry.
+  - `MemoryNode`: Dedicated node component for `memory_state` checkpoints with mute toggle and branch forking.
+  - `CanvasToolbar` & `LedgerDrawer`: Floating node creation palette and slide-over SQLite history/branch manager with one-click snapshot restore, branch fork, and live canvas diffing.
+
 ---
 
 ## 3. Getting Started
