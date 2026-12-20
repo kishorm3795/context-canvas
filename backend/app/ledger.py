@@ -280,3 +280,40 @@ class SQLiteLedger:
 
     async def get_snapshot(self, snapshot_id: str) -> Optional[GraphSnapshot]:
         return await asyncio.to_thread(self._get_snapshot_sync, snapshot_id)
+
+    def _fork_snapshot_sync(
+        self, snapshot_id: str, req: SnapshotForkRequest
+    ) -> Optional[GraphSnapshot]:
+        source = self._get_snapshot_sync(snapshot_id)
+        if source is None:
+            return None
+
+        branch_name = req.branch_name.strip() or f"fork-{uuid.uuid4().hex[:4]}"
+        create_req = SnapshotCreateRequest(
+            workspace_id=source.workspace_id,
+            parent_id=source.snapshot_id,
+            branch_name=branch_name,
+            label=(req.label or f"Fork: {branch_name}").strip(),
+            commit_message=(req.commit_message or f"Forked branch '{branch_name}' from {source.snapshot_id}").strip(),
+            nodes=source.nodes,
+            edges=source.edges,
+            metadata={**source.metadata, "forked_from": source.snapshot_id},
+        )
+        return self._save_snapshot_sync(create_req)
+
+    async def fork_snapshot(
+        self, snapshot_id: str, req: SnapshotForkRequest
+    ) -> Optional[GraphSnapshot]:
+        return await asyncio.to_thread(self._fork_snapshot_sync, snapshot_id, req)
+
+    def _delete_snapshot_sync(self, snapshot_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    async def delete_snapshot(self, snapshot_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_snapshot_sync, snapshot_id)
