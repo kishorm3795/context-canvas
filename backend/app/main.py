@@ -1,62 +1,31 @@
 from __future__ import annotations
 
 import time
+from contextlib import asynccontextmanager
 from typing import Any, Dict
-from fastapi import FastAPI, HTTPException
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.graph_compiler import DAGCompiler
+from app.ledger import SQLiteLedger
 from app.schemas import (
     CompileRequest,
     CompileResponse,
     GraphSnapshot,
 )
 
-app = FastAPI(
-    title="Loom / ContextGraph Engine",
-    description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
-    version="0.1.0",
-)
 
-# Enable permissive CORS for local React/Vite development
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.get("/api/health")
-async def health_check() -> Dict[str, Any]:
-    return {
-        "status": "healthy",
-        "service": "loom-context-engine",
-        "timestamp": time.time(),
-        "version": "0.1.0",
-    }
-
-
-@app.get("/api/models")
-async def get_available_models() -> Dict[str, Any]:
-    return {
-        "models": [
-            {"id": "llama3.2:1b", "name": "Llama 3.2 (1B)", "context_window": 8192, "default": True},
-            {"id": "llama3.2:3b", "name": "Llama 3.2 (3B)", "context_window": 8192, "default": False},
-            {"id": "mistral:7b", "name": "Mistral (7B)", "context_window": 32768, "default": False},
-            {"id": "qwen2.5:1.5b", "name": "Qwen 2.5 (1.5B)", "context_window": 32768, "default": False},
-        ]
-    }
-
-
-@app.get("/api/sample-graph", response_model=GraphSnapshot)
-async def get_sample_graph() -> GraphSnapshot:
+def build_sample_graph() -> GraphSnapshot:
     """Returns the canonical Loom blueprint seed graph."""
     return GraphSnapshot(
         workspace_id="ws_01",
         snapshot_id="snap_004",
         timestamp="2026-11-21T22:00:00Z",
+        branch_name="main",
+        label="Phase 1 Baseline",
+        commit_message="Initial RBI Circular §4.2 regulatory compliance DAG",
+        total_tokens=98,
         nodes=[
             {
                 "id": "node_sys_1",
@@ -119,25 +88,96 @@ async def get_sample_graph() -> GraphSnapshot:
                 "id": "e_sys_llm",
                 "source": "node_sys_1",
                 "target": "node_llm_1",
+                "type": "glowing",
                 "weight": 0.5,
                 "attribution_score": 0.35,
+                "data": {"weight": 0.5, "attribution_score": 0.35},
             },
             {
                 "id": "e_ctx_llm",
                 "source": "node_ctx_1",
                 "target": "node_llm_1",
+                "type": "glowing",
                 "weight": 0.84,
                 "attribution_score": 0.84,
+                "data": {"weight": 0.84, "attribution_score": 0.84},
             },
             {
                 "id": "e_prompt_llm",
                 "source": "node_prompt_1",
                 "target": "node_llm_1",
+                "type": "glowing",
                 "weight": 0.95,
                 "attribution_score": 0.90,
+                "data": {"weight": 0.95, "attribution_score": 0.90},
             },
         ],
     )
+
+
+async def _ensure_ledger(target_app: FastAPI) -> SQLiteLedger:
+    ledger = getattr(target_app.state, "ledger", None)
+    if ledger is None:
+        ledger = SQLiteLedger()
+        await ledger.init_db()
+        await ledger.seed_if_empty(build_sample_graph())
+        target_app.state.ledger = ledger
+    return ledger
+
+
+@asynccontextmanager
+async def lifespan(target_app: FastAPI):
+    await _ensure_ledger(target_app)
+    yield
+
+
+async def get_ledger(request: Request) -> SQLiteLedger:
+    return await _ensure_ledger(request.app)
+
+
+app = FastAPI(
+    title="Loom / ContextGraph Engine",
+    description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
+    version="0.2.0",
+    lifespan=lifespan,
+)
+
+# Enable permissive CORS for local React/Vite development
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/api/health")
+async def health_check() -> Dict[str, Any]:
+    return {
+        "status": "healthy",
+        "service": "loom-context-engine",
+        "timestamp": time.time(),
+        "version": "0.2.0",
+        "features": ["dag_compiler", "diff_fork", "sqlite_ledger"],
+    }
+
+
+@app.get("/api/models")
+async def get_available_models() -> Dict[str, Any]:
+    return {
+        "models": [
+            {"id": "llama3.2:1b", "name": "Llama 3.2 (1B)", "context_window": 8192, "default": True},
+            {"id": "llama3.2:3b", "name": "Llama 3.2 (3B)", "context_window": 8192, "default": False},
+            {"id": "mistral:7b", "name": "Mistral (7B)", "context_window": 32768, "default": False},
+            {"id": "qwen2.5:1.5b", "name": "Qwen 2.5 (1.5B)", "context_window": 32768, "default": False},
+        ]
+    }
+
+
+@app.get("/api/sample-graph", response_model=GraphSnapshot)
+async def get_sample_graph() -> GraphSnapshot:
+    return build_sample_graph()
 
 
 @app.post("/api/compile", response_model=CompileResponse)
