@@ -142,3 +142,119 @@ def compute_text_diff(branch_a_text: str, branch_b_text: str, mode: str = "word"
         removed_terms=_distinct_excess_terms(words_a, words_b),
         hunks=hunks,
     )
+
+
+def _node_tokens(node: CanvasNode) -> int:
+    if node.type in ("llm_runner", "diff_fork") or bool(node.data.get("muted", False)):
+        return 0
+    raw = node.data.get("token_count")
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    return estimate_token_count(str(node.data.get("content", "")))
+
+
+def _node_title(node: CanvasNode) -> str:
+    return str(node.data.get("title") or node.data.get("model") or node.type)
+
+
+def compute_snapshot_diff(
+    base_snapshot_id: str,
+    target_snapshot_id: str,
+    base_nodes: List[CanvasNode],
+    base_edges: List[CanvasEdge],
+    target_nodes: List[CanvasNode],
+    target_edges: List[CanvasEdge],
+    max_context_limit: int = 8192,
+) -> SnapshotDiffResponse:
+    """
+    Compare two canvas graph states structurally and by compiled prompt delta.
+    """
+    base_compiled = DAGCompiler(base_nodes, base_edges, max_context_limit=max_context_limit).compile()
+    target_compiled = DAGCompiler(target_nodes, target_edges, max_context_limit=max_context_limit).compile()
+
+    base_map: Dict[str, CanvasNode] = {n.id: n for n in base_nodes}
+    target_map: Dict[str, CanvasNode] = {n.id: n for n in target_nodes}
+
+    added_nodes: List[NodeDiffItem] = []
+    removed_nodes: List[NodeDiffItem] = []
+    modified_nodes: List[NodeDiffItem] = []
+
+    for nid, node in target_map.items():
+        if nid not in base_map:
+            added_nodes.append(
+                NodeDiffItem(
+                    node_id=nid,
+                    title=_node_title(node),
+                    type=node.type,
+                    status="added",
+                    details=f"Added {node.type} node",
+                    token_delta=_node_tokens(node),
+                )
+            )
+
+    for nid, node in base_map.items():
+        if nid not in target_map:
+            removed_nodes.append(
+                NodeDiffItem(
+                    node_id=nid,
+                    title=_node_title(node),
+                    type=node.type,
+                    status="removed",
+                    details=f"Removed {node.type} node",
+                    token_delta=-_node_tokens(node),
+                )
+            )
+
+    for nid in sorted(set(base_map.keys()) & set(target_map.keys())):
+        b_node = base_map[nid]
+        t_node = target_map[nid]
+        changes: List[str] = []
+
+        b_muted = bool(b_node.data.get("muted", False))
+        t_muted = bool(t_node.data.get("muted", False))
+        if b_muted != t_muted:
+            changes.append("muted" if t_muted else "unmuted")
+
+        for key in ("title", "content", "weight", "model", "temperature", "output", "branch_a_output", "branch_b_output"):
+            if b_node.data.get(key) != t_node.data.get(key):
+                changes.append(f"{key} changed")
+
+        if changes:
+            status = "muted_changed" if changes == ["muted"] or changes == ["unmuted"] else "modified"
+            modified_nodes.append(
+                NodeDiffItem(
+                    node_id=nid,
+                    title=_node_title(t_node),
+                    type=t_node.type,
+                    status=status,
+                    details=", ".join(changes),
+                    token_delta=_node_tokens(t_node) - _node_tokens(b_node),
+                )
+            )
+
+    base_edge_sig: Set[Tuple[str, str, str]] = {
+        (e.source, e.target, e.targetHandle or "") for e in base_edges
+    }
+    target_edge_sig: Set[Tuple[str, str, str]] = {
+        (e.source, e.target, e.targetHandle or "") for e in target_edges
+    }
+
+    prompt_diff = compute_text_diff(
+        base_compiled.assembled_prompt,
+        target_compiled.assembled_prompt,
+        mode="word",
+    )
+
+    return SnapshotDiffResponse(
+        base_snapshot_id=base_snapshot_id,
+        target_snapshot_id=target_snapshot_id,
+        base_tokens=base_compiled.total_context_tokens,
+        target_tokens=target_compiled.total_context_tokens,
+        token_delta=target_compiled.total_context_tokens - base_compiled.total_context_tokens,
+        added_nodes=added_nodes,
+        removed_nodes=removed_nodes,
+        modified_nodes=modified_nodes,
+        edges_added=len(target_edge_sig - base_edge_sig),
+        edges_removed=len(base_edge_sig - target_edge_sig),
+        prompt_diff=prompt_diff,
+    )
