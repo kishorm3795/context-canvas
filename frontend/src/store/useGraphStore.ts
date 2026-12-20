@@ -10,8 +10,17 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import type { CompileResult, NodeTypeString } from '../types/graph';
-import { estimateTokenCount } from '../utils/contextMath';
+import type {
+  CompileResult,
+  DiffResponse,
+  NodeTypeString,
+  SnapshotDiffResponse,
+} from '../types/graph';
+import {
+  computeLocalDiff,
+  estimateTokenCount,
+  resolveDiffInputs,
+} from '../utils/contextMath';
 
 export interface GraphState {
   nodes: Node[];
@@ -37,6 +46,9 @@ export interface GraphState {
   addNode: (type: NodeTypeString, position?: { x: number; y: number }) => string;
   deleteNode: (nodeId: string) => void;
   forkNode: (nodeId: string) => Promise<void>;
+  syncAndDiffNode: (nodeId: string, forceSyncUpstream?: boolean) => Promise<void>;
+  swapDiffBranches: (nodeId: string) => Promise<void>;
+  spawnDiffNodeFromSnapshot: (diff: SnapshotDiffResponse, baseText: string, targetText: string) => void;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -193,6 +205,30 @@ function buildDefaultNodeData(type: NodeTypeString): Record<string, unknown> {
   }
 }
 
+async function requestTextDiff(
+  textA: string,
+  textB: string,
+  mode: 'word' | 'line'
+): Promise<DiffResponse> {
+  try {
+    const res = await fetch('/api/diff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        branch_a_text: textA,
+        branch_b_text: textB,
+        mode,
+      }),
+    });
+    if (res.ok) {
+      return (await res.json()) as DiffResponse;
+    }
+  } catch {
+    // Fallback below
+  }
+  return computeLocalDiff(textA, textB, mode);
+}
+
 function serializeNodes(nodes: Node[]) {
   return nodes.map((n) => ({
     id: n.id,
@@ -267,6 +303,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ),
       isDirty: true,
     }));
+
+    const targetNode = get().nodes.find((n) => n.id === connection.target);
+    if (targetNode?.type === 'diff_fork') {
+      void get().syncAndDiffNode(targetNode.id, true);
+    }
   },
 
   setSelectedNodeId: (id) => set({ selectedNodeId: id }),
@@ -352,6 +393,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           totalTokens: result.total_context_tokens,
           isCompiling: false,
         });
+
+        const diffNodes = get().nodes.filter((n) => n.type === 'diff_fork');
+        for (const dn of diffNodes) {
+          await get().syncAndDiffNode(dn.id, true);
+        }
       } else {
         set({
           totalTokens: calculateTokens(nodes),
@@ -498,6 +544,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       }));
 
       await get().compileGraph();
+      await get().syncAndDiffNode(diffId, true);
       return;
     }
 
@@ -533,5 +580,100 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         isDirty: true,
       };
     });
+  },
+
+  syncAndDiffNode: async (nodeId, forceSyncUpstream = false) => {
+    const { nodes, edges, compileResult } = get();
+    const diffNode = nodes.find((n) => n.id === nodeId);
+    if (!diffNode || diffNode.type !== 'diff_fork') return;
+
+    const compareMode = (diffNode.data?.compare_mode as 'output' | 'prompt') || 'output';
+    const diffMode = (diffNode.data?.diff_mode as 'word' | 'line') || 'word';
+
+    let textA = String(diffNode.data?.branch_a_output ?? '');
+    let textB = String(diffNode.data?.branch_b_output ?? '');
+    let labelA = String(diffNode.data?.branch_a_label || 'Branch A');
+    let labelB = String(diffNode.data?.branch_b_label || 'Branch B');
+
+    if (forceSyncUpstream) {
+      const resolved = resolveDiffInputs(nodeId, nodes, edges, compileResult, compareMode);
+      if (resolved.branchA) {
+        textA = resolved.branchA.text;
+        labelA = resolved.branchA.label;
+      }
+      if (resolved.branchB) {
+        textB = resolved.branchB.text;
+        labelB = resolved.branchB.label;
+      }
+    }
+
+    const diff = await requestTextDiff(textA, textB, diffMode);
+
+    set((state) => ({
+      nodes: state.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                branch_a_label: labelA,
+                branch_b_label: labelB,
+                branch_a_output: textA,
+                branch_b_output: textB,
+                branch_a_tokens: diff.branch_a_tokens,
+                branch_b_tokens: diff.branch_b_tokens,
+                token_delta: diff.token_delta,
+                semantic_similarity: diff.semantic_similarity,
+                hunks: diff.hunks,
+                added_terms: diff.added_terms,
+                removed_terms: diff.removed_terms,
+              },
+            }
+          : n
+      ),
+    }));
+  },
+
+  swapDiffBranches: async (nodeId) => {
+    const node = get().nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    get().updateNodeData(nodeId, {
+      branch_a_label: node.data?.branch_b_label ?? 'Branch B',
+      branch_b_label: node.data?.branch_a_label ?? 'Branch A',
+      branch_a_output: node.data?.branch_b_output ?? '',
+      branch_b_output: node.data?.branch_a_output ?? '',
+    });
+    await get().syncAndDiffNode(nodeId, false);
+  },
+
+  spawnDiffNodeFromSnapshot: (diff, baseText, targetText) => {
+    const diffId = makeNodeId('node_diff_snap');
+    const newNode: Node = {
+      id: diffId,
+      type: 'diff_fork',
+      position: { x: 960, y: 220 },
+      data: {
+        title: `Ledger Diff: ${diff.base_snapshot_id} → ${diff.target_snapshot_id}`,
+        branch_a_label: diff.base_snapshot_id,
+        branch_b_label: diff.target_snapshot_id,
+        branch_a_output: baseText,
+        branch_b_output: targetText,
+        branch_a_tokens: diff.prompt_diff.branch_a_tokens,
+        branch_b_tokens: diff.prompt_diff.branch_b_tokens,
+        token_delta: diff.prompt_diff.token_delta,
+        semantic_similarity: diff.prompt_diff.semantic_similarity,
+        compare_mode: 'prompt',
+        diff_mode: 'word',
+        hunks: diff.prompt_diff.hunks,
+        added_terms: diff.prompt_diff.added_terms,
+        removed_terms: diff.prompt_diff.removed_terms,
+      },
+    };
+
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: diffId,
+      isDirty: true,
+    }));
   },
 }));
