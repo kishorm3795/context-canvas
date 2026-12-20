@@ -22,17 +22,23 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
   });
 
   const attributionScore = data?.attribution_score !== undefined ? Number(data.attribution_score) : null;
-  const weight = data?.weight !== undefined ? Number(data.weight) : 1.0;
+  const branchTag = data?.branch as string | undefined;
 
-  // Compute stroke color and glow based on attribution score and weight
-  let strokeColor = '#38BDF8'; // default cyan
-  let filterGlow = 'drop-shadow(0 0 3px rgba(56, 189, 248, 0.4))';
+  // Compute stroke color and glow based on attribution score and branch divergence
+  let strokeColor = branchTag === 'b' ? '#A855F7' : '#38BDF8'; // cyan default, purple for forked B
+  let filterGlow =
+    branchTag === 'b'
+      ? 'drop-shadow(0 0 4px rgba(168, 85, 247, 0.55))'
+      : 'drop-shadow(0 0 3px rgba(56, 189, 248, 0.4))';
   let strokeWidth = 1.8;
 
-  if (attributionScore !== null) {
+  if (attributionScore !== null && !Number.isNaN(attributionScore)) {
     if (attributionScore > 0.75) {
-      strokeColor = '#FF3366'; // crimson high attribution
-      filterGlow = 'drop-shadow(0 0 8px rgba(255, 51, 102, 0.8))';
+      strokeColor = branchTag === 'b' ? '#A855F7' : '#FF3366'; // violet for B, crimson for high A
+      filterGlow =
+        branchTag === 'b'
+          ? 'drop-shadow(0 0 8px rgba(168, 85, 247, 0.8))'
+          : 'drop-shadow(0 0 8px rgba(255, 51, 102, 0.8))';
       strokeWidth = 2.5;
     } else if (attributionScore > 0.4) {
       strokeColor = '#FFB800'; // amber medium attribution
