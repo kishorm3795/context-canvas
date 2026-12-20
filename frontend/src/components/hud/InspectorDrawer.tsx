@@ -1,16 +1,37 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, Check, Terminal, Eye, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Check, Terminal, Eye, VolumeX, GitBranch } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 
 export const InspectorDrawer: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('__all__');
   const compileResult = useGraphStore((s) => s.compileResult);
-  const nodes = useGraphStore((s) => s.nodes);
+
+  const branchEntries = compileResult?.branch_compilations
+    ? Object.values(compileResult.branch_compilations)
+    : [];
+
+  const activeBranchView =
+    selectedBranchId !== '__all__'
+      ? branchEntries.find((b) => b.target_id === selectedBranchId) ?? null
+      : null;
+
+  const displayedPrompt = activeBranchView
+    ? activeBranchView.assembled_prompt
+    : compileResult?.assembled_prompt ?? '';
+
+  const displayedIncluded = activeBranchView
+    ? activeBranchView.nodes_included
+    : compileResult?.nodes_included ?? [];
+
+  const displayedMuted = activeBranchView
+    ? activeBranchView.nodes_muted
+    : compileResult?.nodes_muted ?? [];
 
   const copyPrompt = () => {
-    if (!compileResult?.assembled_prompt) return;
-    navigator.clipboard.writeText(compileResult.assembled_prompt);
+    if (!displayedPrompt) return;
+    void navigator.clipboard.writeText(displayedPrompt);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -30,7 +51,7 @@ export const InspectorDrawer: React.FC = () => {
             </span>
             {compileResult && (
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                {compileResult.nodes_included.length} nodes active
+                {displayedIncluded.length} nodes active
               </span>
             )}
           </div>
@@ -52,6 +73,37 @@ export const InspectorDrawer: React.FC = () => {
           <div className="p-4 space-y-3 max-h-72 overflow-y-auto bg-slate-950/70 border-t border-white/5">
             {compileResult ? (
               <>
+                {branchEntries.length > 1 && (
+                  <div className="flex items-center gap-1.5 flex-wrap pb-1 border-b border-white/5">
+                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1 mr-1">
+                      <GitBranch className="w-3 h-3 text-purple-400" /> Branch:
+                    </span>
+                    <button
+                      onClick={() => setSelectedBranchId('__all__')}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                        selectedBranchId === '__all__'
+                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                          : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Full DAG ({compileResult.total_context_tokens}t)
+                    </button>
+                    {branchEntries.map((branch) => (
+                      <button
+                        key={branch.target_id}
+                        onClick={() => setSelectedBranchId(branch.target_id)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                          selectedBranchId === branch.target_id
+                            ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
+                            : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {branch.target_title} ({branch.total_context_tokens}t)
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono text-slate-400 uppercase tracking-wider">
                     Assembled Linear Prompt:
@@ -66,16 +118,16 @@ export const InspectorDrawer: React.FC = () => {
                 </div>
 
                 <pre className="p-3 rounded-lg bg-slate-900 border border-white/5 text-xs font-mono text-cyan-200/90 whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto">
-                  {compileResult.assembled_prompt}
+                  {displayedPrompt || '(No active nodes wired to this target)'}
                 </pre>
 
                 <div className="grid grid-cols-2 gap-3 pt-2">
                   <div className="p-2.5 rounded-lg bg-slate-900/60 border border-emerald-500/20">
                     <div className="text-[10px] font-mono uppercase text-emerald-400 font-semibold mb-1 flex items-center gap-1">
-                      <Eye className="w-3 h-3" /> Included Nodes ({compileResult.nodes_included.length})
+                      <Eye className="w-3 h-3" /> Included Nodes ({displayedIncluded.length})
                     </div>
                     <ul className="text-xs font-mono space-y-1 text-slate-300">
-                      {compileResult.nodes_included.map((n) => (
+                      {displayedIncluded.map((n) => (
                         <li key={n.id} className="flex justify-between text-[11px]">
                           <span>{n.title}</span>
                           <span className="text-slate-500">{n.token_count}t</span>
@@ -86,11 +138,11 @@ export const InspectorDrawer: React.FC = () => {
 
                   <div className="p-2.5 rounded-lg bg-slate-900/60 border border-rose-500/20">
                     <div className="text-[10px] font-mono uppercase text-rose-400 font-semibold mb-1 flex items-center gap-1">
-                      <VolumeX className="w-3 h-3" /> Muted Nodes ({compileResult.nodes_muted.length})
+                      <VolumeX className="w-3 h-3" /> Muted Nodes ({displayedMuted.length})
                     </div>
-                    {compileResult.nodes_muted.length > 0 ? (
+                    {displayedMuted.length > 0 ? (
                       <ul className="text-xs font-mono space-y-1 text-slate-400">
-                        {compileResult.nodes_muted.map((n) => (
+                        {displayedMuted.map((n) => (
                           <li key={n.id} className="flex justify-between text-[11px]">
                             <span>{n.title}</span>
                             <span className="text-rose-500/70">Muted</span>

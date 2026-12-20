@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
@@ -13,10 +13,14 @@ import '@xyflow/react/dist/style.css';
 import { useGraphStore } from './store/useGraphStore';
 import { SystemNode } from './components/canvas/SystemNode';
 import { ContextNode } from './components/canvas/ContextNode';
+import { MemoryNode } from './components/canvas/MemoryNode';
 import { PromptNode } from './components/canvas/PromptNode';
 import { LLMNode } from './components/canvas/LLMNode';
+import { DiffForkNode } from './components/canvas/DiffForkNode';
 import { GlowingEdge } from './components/canvas/GlowingEdge';
 import { HeaderBar } from './components/hud/HeaderBar';
+import { CanvasToolbar } from './components/hud/CanvasToolbar';
+import { LedgerDrawer } from './components/hud/LedgerDrawer';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
 
 export const App: React.FC = () => {
@@ -26,13 +30,20 @@ export const App: React.FC = () => {
   const onEdgesChange = useGraphStore((s) => s.onEdgesChange);
   const onConnect = useGraphStore((s) => s.onConnect);
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
+  const fetchSnapshots = useGraphStore((s) => s.fetchSnapshots);
+
+  useEffect(() => {
+    void fetchSnapshots();
+  }, [fetchSnapshots]);
 
   const nodeTypes: NodeTypes = useMemo(
     () => ({
       system: SystemNode,
       context_chunk: ContextNode,
+      memory_state: MemoryNode,
       prompt_query: PromptNode,
       llm_runner: LLMNode,
+      diff_fork: DiffForkNode,
     }),
     []
   );
@@ -78,8 +89,10 @@ export const App: React.FC = () => {
             nodeColor={(node) => {
               if (node.type === 'system') return '#10B981';
               if (node.type === 'context_chunk') return '#F59E0B';
+              if (node.type === 'memory_state') return '#38BDF8';
               if (node.type === 'prompt_query') return '#00F0FF';
               if (node.type === 'llm_runner') return '#A855F7';
+              if (node.type === 'diff_fork') return '#D946EF';
               return '#64748B';
             }}
             maskColor="rgba(8, 9, 13, 0.85)"
@@ -87,6 +100,8 @@ export const App: React.FC = () => {
           />
         </ReactFlow>
 
+        <CanvasToolbar />
+        <LedgerDrawer />
         <InspectorDrawer />
       </main>
     </div>

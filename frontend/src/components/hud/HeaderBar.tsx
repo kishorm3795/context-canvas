@@ -1,5 +1,14 @@
-import React from 'react';
-import { Layers, Play, RefreshCw, Cpu, Gauge } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Layers,
+  Play,
+  RefreshCw,
+  Gauge,
+  Database,
+  Save,
+  GitBranch,
+  Check,
+} from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 
 export const HeaderBar: React.FC = () => {
@@ -8,6 +17,16 @@ export const HeaderBar: React.FC = () => {
   const isCompiling = useGraphStore((s) => s.isCompiling);
   const compileGraph = useGraphStore((s) => s.compileGraph);
   const resetGraph = useGraphStore((s) => s.resetGraph);
+
+  const activeBranch = useGraphStore((s) => s.activeBranch);
+  const activeSnapshotId = useGraphStore((s) => s.activeSnapshotId);
+  const isDirty = useGraphStore((s) => s.isDirty);
+  const snapshots = useGraphStore((s) => s.snapshots);
+  const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
+  const setLedgerOpen = useGraphStore((s) => s.setLedgerOpen);
+  const saveSnapshot = useGraphStore((s) => s.saveSnapshot);
+
+  const [justSaved, setJustSaved] = useState(false);
 
   const usagePercent = Math.min(100, Math.round((totalTokens / maxLimit) * 100));
 
@@ -22,9 +41,17 @@ export const HeaderBar: React.FC = () => {
     budgetTextColor = 'text-rose-400';
   }
 
+  const handleQuickSave = async () => {
+    const saved = await saveSnapshot(`Checkpoint (${totalTokens}t)`);
+    if (saved) {
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 1800);
+    }
+  };
+
   return (
     <header className="h-14 border-b border-white/10 bg-canvas-surface/80 backdrop-blur-xl px-4 flex items-center justify-between z-20 select-none">
-      {/* Brand & Workspace */}
+      {/* Brand & Workspace / Branch Pill */}
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
           <div className="p-1.5 rounded-lg bg-gradient-to-tr from-cyan-500/30 to-purple-500/30 border border-cyan-400/30 text-cyan-400">
@@ -36,7 +63,7 @@ export const HeaderBar: React.FC = () => {
                 LOOM
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                ContextGraph v0.1
+                ContextGraph v0.2
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-sans hidden sm:block">
@@ -45,11 +72,23 @@ export const HeaderBar: React.FC = () => {
           </div>
         </div>
 
-        <div className="h-4 w-px bg-white/10 mx-1 hidden sm:block" />
+        <div className="h-4 w-px bg-white/10 mx-1 hidden lg:block" />
 
-        <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono text-slate-400 bg-slate-900/60 px-2 py-1 rounded border border-white/5">
-          <span className="text-slate-500 text-[10px]">WORKSPACE:</span>
-          <span className="text-slate-200 font-semibold">ws_01</span>
+        <div className="hidden lg:flex items-center gap-2 text-xs font-mono text-slate-400 bg-slate-900/60 px-2.5 py-1 rounded border border-white/5">
+          <GitBranch className="w-3 h-3 text-purple-400" />
+          <span className="text-purple-300 font-semibold">{activeBranch}</span>
+          {activeSnapshotId && (
+            <>
+              <span className="text-slate-600">•</span>
+              <span className="text-slate-300">{activeSnapshotId}</span>
+            </>
+          )}
+          {isDirty && (
+            <span
+              title="Uncommitted canvas changes"
+              className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"
+            />
+          )}
         </div>
       </div>
 
@@ -76,6 +115,37 @@ export const HeaderBar: React.FC = () => {
       {/* Actions */}
       <div className="flex items-center gap-2">
         <button
+          onClick={() => void handleQuickSave()}
+          title="Commit Snapshot to SQLite Ledger"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10 text-xs font-mono transition-colors"
+        >
+          {justSaved ? (
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Save className="w-3.5 h-3.5 text-cyan-400" />
+          )}
+          <span className="hidden md:inline">{justSaved ? 'Saved' : 'Snapshot'}</span>
+        </button>
+
+        <button
+          onClick={() => setLedgerOpen(!isLedgerOpen)}
+          title="Toggle SQLite Snapshot Ledger"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+            isLedgerOpen
+              ? 'bg-purple-500/25 text-purple-200 border-purple-400/50'
+              : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-white/10'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5 text-purple-400" />
+          <span className="hidden md:inline">Ledger</span>
+          {snapshots.length > 0 && (
+            <span className="text-[10px] px-1 rounded bg-purple-500/20 text-purple-300">
+              {snapshots.length}
+            </span>
+          )}
+        </button>
+
+        <button
           onClick={resetGraph}
           title="Reset to Blueprint Seed Graph"
           className="p-1.5 rounded-lg bg-slate-900 border border-white/10 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
@@ -84,7 +154,7 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
-          onClick={compileGraph}
+          onClick={() => void compileGraph()}
           disabled={isCompiling}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 text-xs font-mono font-semibold transition-all shadow-md shadow-cyan-950/40 disabled:opacity-50"
         >
