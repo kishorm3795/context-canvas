@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from app.schemas import (
+    BranchCompilation,
     CanvasEdge,
     CanvasNode,
     CompileResponse,
@@ -35,11 +36,43 @@ class DAGCompiler:
     while adhering to token budgeting constraints.
     """
 
-    def __init__(self, nodes: List[CanvasNode], edges: List[CanvasEdge], max_context_limit: int = 8192):
+    def __init__(
+        self,
+        nodes: List[CanvasNode],
+        edges: List[CanvasEdge],
+        max_context_limit: int = 8192,
+        target_id: Optional[str] = None,
+    ):
         self.nodes = nodes
         self.edges = edges
         self.max_context_limit = max_context_limit
+        self.target_id = target_id
         self.node_map: Dict[str, CanvasNode] = {n.id: n for n in nodes}
+
+    def _get_ancestor_ids(self, target_id: str) -> Set[str]:
+        """Collect target_id and all upstream ancestor node IDs via reverse edges."""
+        if target_id not in self.node_map:
+            return set()
+        rev_adj: Dict[str, List[str]] = defaultdict(list)
+        for edge in self.edges:
+            if edge.source in self.node_map and edge.target in self.node_map:
+                rev_adj[edge.target].append(edge.source)
+
+        visited: Set[str] = {target_id}
+        queue = deque([target_id])
+        while queue:
+            curr = queue.popleft()
+            for parent_id in rev_adj[curr]:
+                if parent_id not in visited:
+                    visited.add(parent_id)
+                    if self.node_map[parent_id].type not in (
+                        NodeType.LLM_RUNNER,
+                        "llm_runner",
+                        NodeType.DIFF_FORK,
+                        "diff_fork",
+                    ):
+                        queue.append(parent_id)
+        return visited
 
     def _build_adjacency_and_in_degree(self) -> Tuple[Dict[str, List[str]], Dict[str, int]]:
         adj: Dict[str, List[str]] = defaultdict(list)
@@ -77,28 +110,37 @@ class DAGCompiler:
 
         return sorted_ids
 
-    def compile(self) -> CompileResponse:
-        sorted_ids = self.topological_sort()
-
-        # Categorize sorted nodes by role
+    def _compile_sorted(
+        self,
+        sorted_ids: List[str],
+        allowed_ids: Optional[Set[str]] = None,
+    ) -> Tuple[str, int, float, List[NodeCompilationDetail], List[NodeCompilationDetail], Optional[str]]:
         system_nodes: List[CanvasNode] = []
         context_nodes: List[CanvasNode] = []
         memory_nodes: List[CanvasNode] = []
         prompt_nodes: List[CanvasNode] = []
-        llm_nodes: List[CanvasNode] = []
 
         included_details: List[NodeCompilationDetail] = []
         muted_details: List[NodeCompilationDetail] = []
-
         target_llm_id: Optional[str] = None
 
         for nid in sorted_ids:
+            if allowed_ids is not None and nid not in allowed_ids:
+                continue
+
             node = self.node_map[nid]
             data = node.data
             ntype = node.type
             is_muted = bool(data.get("muted", False))
             content = data.get("content", "")
             title = data.get("title", ntype)
+
+            if ntype in (NodeType.LLM_RUNNER, "llm_runner"):
+                target_llm_id = node.id
+                continue
+
+            if ntype in (NodeType.DIFF_FORK, "diff_fork"):
+                continue
 
             # Auto-calculate token count if missing or zero
             token_count = data.get("token_count", 0)
@@ -114,29 +156,19 @@ class DAGCompiler:
                 status="muted" if is_muted else "included",
             )
 
-            if ntype == NodeType.LLM_RUNNER or ntype == "llm_runner":
-                target_llm_id = node.id
-                detail.status = "target_runner"
-                llm_nodes.append(node)
-                continue
-
-            if ntype == NodeType.DIFF_FORK or ntype == "diff_fork":
-                detail.status = "diff_target"
-                continue
-
             if is_muted:
                 muted_details.append(detail)
                 continue
 
             included_details.append(detail)
 
-            if ntype == NodeType.SYSTEM or ntype == "system":
+            if ntype in (NodeType.SYSTEM, "system"):
                 system_nodes.append(node)
-            elif ntype == NodeType.CONTEXT_CHUNK or ntype == "context_chunk":
+            elif ntype in (NodeType.CONTEXT_CHUNK, "context_chunk"):
                 context_nodes.append(node)
-            elif ntype == NodeType.MEMORY_STATE or ntype == "memory_state":
+            elif ntype in (NodeType.MEMORY_STATE, "memory_state"):
                 memory_nodes.append(node)
-            elif ntype == NodeType.PROMPT_QUERY or ntype == "prompt_query":
+            elif ntype in (NodeType.PROMPT_QUERY, "prompt_query"):
                 prompt_nodes.append(node)
             else:
                 context_nodes.append(node)
@@ -170,15 +202,50 @@ class DAGCompiler:
             sections.append(f"--- MEMORY STATE ---\n{mem_text}\n--------------------")
 
         if prompt_nodes:
-            prompt_text = "\n\n".join(
-                f"{n.data.get('content', '')}"
-                for n in prompt_nodes
-            )
+            prompt_text = "\n\n".join(f"{n.data.get('content', '')}" for n in prompt_nodes)
             sections.append(f"USER QUERY:\n{prompt_text}")
 
         assembled_prompt = "\n\n".join(sections).strip()
         total_tokens = sum(d.token_count for d in included_details)
         usage_pct = round((total_tokens / max(1, self.max_context_limit)) * 100, 2)
+        return assembled_prompt, total_tokens, usage_pct, included_details, muted_details, target_llm_id
+
+    def compile(self) -> CompileResponse:
+        sorted_ids = self.topological_sort()
+        allowed_ids = self._get_ancestor_ids(self.target_id) if self.target_id else None
+
+        (
+            assembled_prompt,
+            total_tokens,
+            usage_pct,
+            included_details,
+            muted_details,
+            target_llm_id,
+        ) = self._compile_sorted(sorted_ids, allowed_ids=allowed_ids)
+
+        branch_compilations: Dict[str, BranchCompilation] = {}
+        for nid in sorted_ids:
+            node = self.node_map[nid]
+            if node.type in (NodeType.LLM_RUNNER, "llm_runner"):
+                ancestors = self._get_ancestor_ids(node.id)
+                b_prompt, b_tokens, b_pct, b_inc, b_muted, _ = self._compile_sorted(
+                    sorted_ids, allowed_ids=ancestors
+                )
+                target_title = str(
+                    node.data.get("title")
+                    or node.data.get("label")
+                    or node.data.get("model")
+                    or node.id
+                )
+                branch_compilations[node.id] = BranchCompilation(
+                    target_id=node.id,
+                    target_title=target_title,
+                    assembled_prompt=b_prompt,
+                    total_context_tokens=b_tokens,
+                    budget_usage_percent=b_pct,
+                    nodes_included=b_inc,
+                    nodes_muted=b_muted,
+                )
 
         return CompileResponse(
             assembled_prompt=assembled_prompt,
@@ -188,4 +255,5 @@ class DAGCompiler:
             nodes_included=included_details,
             nodes_muted=muted_details,
             execution_target_id=target_llm_id,
+            branch_compilations=branch_compilations,
         )
