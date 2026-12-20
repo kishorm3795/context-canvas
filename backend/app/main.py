@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import time
 from contextlib import asynccontextmanager
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.diff_engine import compute_text_diff
+from app.diff_engine import compute_snapshot_diff, compute_text_diff
 from app.graph_compiler import DAGCompiler
 from app.ledger import SQLiteLedger
 from app.schemas import (
@@ -16,6 +16,11 @@ from app.schemas import (
     DiffRequest,
     DiffResponse,
     GraphSnapshot,
+    SnapshotCreateRequest,
+    SnapshotDiffRequest,
+    SnapshotDiffResponse,
+    SnapshotForkRequest,
+    SnapshotListResponse,
 )
 
 
@@ -207,3 +212,94 @@ async def compute_branch_diff(request: DiffRequest) -> DiffResponse:
         branch_b_text=request.branch_b_text,
         mode=mode,
     )
+
+
+@app.get("/api/snapshots", response_model=SnapshotListResponse)
+async def list_snapshots(
+    workspace_id: str = Query(default="ws_01"),
+    branch_name: Optional[str] = Query(default=None),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> SnapshotListResponse:
+    return await ledger.list_snapshots(workspace_id=workspace_id, branch_name=branch_name)
+
+
+@app.post("/api/snapshots", response_model=GraphSnapshot)
+async def create_snapshot(
+    request: SnapshotCreateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> GraphSnapshot:
+    return await ledger.save_snapshot(request)
+
+
+@app.post("/api/snapshots/diff", response_model=SnapshotDiffResponse)
+async def diff_snapshots(
+    request: SnapshotDiffRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> SnapshotDiffResponse:
+    base_snap = await ledger.get_snapshot(request.base_snapshot_id)
+    if base_snap is None:
+        raise HTTPException(status_code=404, detail=f"Base snapshot '{request.base_snapshot_id}' not found")
+
+    if request.target_snapshot_id:
+        target_snap = await ledger.get_snapshot(request.target_snapshot_id)
+        if target_snap is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Target snapshot '{request.target_snapshot_id}' not found",
+            )
+        target_id = target_snap.snapshot_id
+        target_nodes = target_snap.nodes
+        target_edges = target_snap.edges
+    elif request.target_nodes is not None:
+        target_id = "live_canvas"
+        target_nodes = request.target_nodes
+        target_edges = request.target_edges or []
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either target_snapshot_id or target_nodes to diff against base_snapshot_id",
+        )
+
+    return compute_snapshot_diff(
+        base_snapshot_id=base_snap.snapshot_id,
+        target_snapshot_id=target_id,
+        base_nodes=base_snap.nodes,
+        base_edges=base_snap.edges,
+        target_nodes=target_nodes,
+        target_edges=target_edges,
+        max_context_limit=request.max_context_limit,
+    )
+
+
+@app.get("/api/snapshots/{snapshot_id}", response_model=GraphSnapshot)
+async def get_snapshot(
+    snapshot_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> GraphSnapshot:
+    snapshot = await ledger.get_snapshot(snapshot_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail=f"Snapshot '{snapshot_id}' not found")
+    return snapshot
+
+
+@app.post("/api/snapshots/{snapshot_id}/fork", response_model=GraphSnapshot)
+async def fork_snapshot(
+    snapshot_id: str,
+    request: SnapshotForkRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> GraphSnapshot:
+    forked = await ledger.fork_snapshot(snapshot_id, request)
+    if forked is None:
+        raise HTTPException(status_code=404, detail=f"Snapshot '{snapshot_id}' not found")
+    return forked
+
+
+@app.delete("/api/snapshots/{snapshot_id}")
+async def delete_snapshot(
+    snapshot_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> Dict[str, Any]:
+    deleted = await ledger.delete_snapshot(snapshot_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Snapshot '{snapshot_id}' not found")
+    return {"deleted": True, "snapshot_id": snapshot_id}
