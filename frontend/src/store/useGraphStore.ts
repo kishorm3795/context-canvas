@@ -1,16 +1,17 @@
 import { create } from 'zustand';
 import {
+  type Connection,
   type Edge,
   type Node,
-  type OnNodesChange,
-  type OnEdgesChange,
   type OnConnect,
-  applyNodeChanges,
-  applyEdgeChanges,
+  type OnEdgesChange,
+  type OnNodesChange,
   addEdge,
-  type Connection,
+  applyEdgeChanges,
+  applyNodeChanges,
 } from '@xyflow/react';
 import type { CompileResult } from '../types/graph';
+import { estimateTokenCount } from '../utils/contextMath';
 
 export interface GraphState {
   nodes: Node[];
@@ -20,13 +21,17 @@ export interface GraphState {
   compileResult: CompileResult | null;
   totalTokens: number;
   maxContextLimit: number;
+  workspaceId: string;
+  activeBranch: string;
+  activeSnapshotId: string | null;
+  isDirty: boolean;
 
   onNodesChange: OnNodesChange;
   onEdgesChange: OnEdgesChange;
   onConnect: OnConnect;
   setSelectedNodeId: (id: string | null) => void;
   toggleMute: (nodeId: string) => void;
-  updateNodeData: (nodeId: string, dataPatch: Record<string, any>) => void;
+  updateNodeData: (nodeId: string, dataPatch: Record<string, unknown>) => void;
   compileGraph: () => Promise<void>;
   resetGraph: () => void;
 }
@@ -78,6 +83,7 @@ const INITIAL_NODES: Node[] = [
     type: 'llm_runner',
     position: { x: 560, y: 260 },
     data: {
+      title: 'Runner A (Primary)',
       model: 'llama3.2:1b',
       temperature: 0.2,
       total_context_tokens: 98,
@@ -119,10 +125,35 @@ const INITIAL_EDGES: Edge[] = [
 
 function calculateTokens(nodes: Node[]): number {
   return nodes.reduce((sum, n) => {
-    if (n.type === 'llm_runner' || n.data?.muted) return sum;
-    const tokens = Number(n.data?.token_count) || Math.ceil((String(n.data?.content || '').length) / 3.8);
+    if (n.type === 'llm_runner' || n.type === 'diff_fork' || n.data?.muted) return sum;
+    const explicit = Number(n.data?.token_count);
+    const tokens = explicit > 0 ? explicit : estimateTokenCount(String(n.data?.content || ''));
     return sum + tokens;
   }, 0);
+}
+
+function serializeNodes(nodes: Node[]) {
+  return nodes.map((n) => ({
+    id: n.id,
+    type: n.type || 'context_chunk',
+    position: n.position,
+    data: n.data,
+  }));
+}
+
+function serializeEdges(edges: Edge[]) {
+  return edges.map((e) => ({
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle ?? null,
+    targetHandle: e.targetHandle ?? null,
+    type: e.type ?? 'glowing',
+    weight: typeof e.data?.weight === 'number' ? e.data.weight : 1.0,
+    attribution_score:
+      typeof e.data?.attribution_score === 'number' ? e.data.attribution_score : null,
+    data: (e.data as Record<string, unknown>) ?? null,
+  }));
 }
 
 export const useGraphStore = create<GraphState>((set, get) => ({
@@ -133,26 +164,47 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   compileResult: null,
   totalTokens: calculateTokens(INITIAL_NODES),
   maxContextLimit: 8192,
+  workspaceId: 'ws_01',
+  activeBranch: 'main',
+  activeSnapshotId: 'snap_004',
+  isDirty: false,
 
   onNodesChange: (changes) => {
+    const structuralChange = changes.some(
+      (c) => c.type === 'remove' || c.type === 'add' || (c.type === 'position' && c.dragging === false)
+    );
     set((state) => {
       const nextNodes = applyNodeChanges(changes, state.nodes);
       return {
         nodes: nextNodes,
         totalTokens: calculateTokens(nextNodes),
+        isDirty: structuralChange ? true : state.isDirty,
       };
     });
   },
 
   onEdgesChange: (changes) => {
+    const structuralChange = changes.some((c) => c.type === 'remove' || c.type === 'add');
     set((state) => ({
       edges: applyEdgeChanges(changes, state.edges),
+      isDirty: structuralChange ? true : state.isDirty,
     }));
   },
 
   onConnect: (connection: Connection) => {
     set((state) => ({
-      edges: addEdge({ ...connection, type: 'glowing', data: { weight: 1.0 } }, state.edges),
+      edges: addEdge(
+        {
+          ...connection,
+          type: 'glowing',
+          data: {
+            weight: 1.0,
+            branch: connection.targetHandle === 'branch_b' ? 'b' : undefined,
+          },
+        },
+        state.edges
+      ),
+      isDirty: true,
     }));
   },
 
@@ -162,12 +214,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set((state) => {
       const updatedNodes = state.nodes.map((node) => {
         if (node.id === nodeId) {
-          const nextMuted = !node.data.muted;
           return {
             ...node,
             data: {
               ...node.data,
-              muted: nextMuted,
+              muted: !node.data.muted,
             },
           };
         }
@@ -177,6 +228,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       return {
         nodes: updatedNodes,
         totalTokens: calculateTokens(updatedNodes),
+        isDirty: true,
       };
     });
   },
@@ -184,45 +236,46 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   updateNodeData: (nodeId, dataPatch) => {
     set((state) => {
       const updatedNodes = state.nodes.map((node) => {
-        if (node.id === nodeId) {
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              ...dataPatch,
-            },
-          };
+        if (node.id !== nodeId) return node;
+
+        const nextData: Record<string, unknown> = {
+          ...node.data,
+          ...dataPatch,
+        };
+
+        if (
+          typeof dataPatch.content === 'string' &&
+          dataPatch.token_count === undefined &&
+          node.type !== 'llm_runner' &&
+          node.type !== 'diff_fork'
+        ) {
+          nextData.token_count = estimateTokenCount(dataPatch.content);
         }
-        return node;
+
+        return {
+          ...node,
+          data: nextData,
+        };
       });
+
       return {
         nodes: updatedNodes,
         totalTokens: calculateTokens(updatedNodes),
+        isDirty: true,
       };
     });
   },
 
   compileGraph: async () => {
-    const { nodes, edges, maxContextLimit } = get();
+    const { nodes, edges, maxContextLimit, workspaceId } = get();
     set({ isCompiling: true });
 
     try {
       const payload = {
-        workspace_id: 'ws_01',
+        workspace_id: workspaceId,
         max_context_limit: maxContextLimit,
-        nodes: nodes.map((n) => ({
-          id: n.id,
-          type: n.type || 'context_chunk',
-          position: n.position,
-          data: n.data,
-        })),
-        edges: edges.map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          weight: e.data?.weight ?? 1.0,
-          attribution_score: e.data?.attribution_score ?? null,
-        })),
+        nodes: serializeNodes(nodes),
+        edges: serializeEdges(edges),
       };
 
       const res = await fetch('/api/compile', {
@@ -239,15 +292,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           isCompiling: false,
         });
       } else {
-        // Fallback local calculation
-        const localTokens = calculateTokens(nodes);
         set({
-          totalTokens: localTokens,
+          totalTokens: calculateTokens(nodes),
           isCompiling: false,
         });
       }
     } catch {
-      // Offline fallback
       set({
         totalTokens: calculateTokens(nodes),
         isCompiling: false,
@@ -262,6 +312,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedNodeId: null,
       compileResult: null,
       totalTokens: calculateTokens(INITIAL_NODES),
+      activeBranch: 'main',
+      activeSnapshotId: 'snap_004',
+      isDirty: false,
     });
   },
 }));
