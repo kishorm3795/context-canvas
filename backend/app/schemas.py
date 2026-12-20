@@ -70,11 +70,24 @@ class LLMRunnerData(BaseModel):
     metrics: LLMMetrics = Field(default_factory=LLMMetrics)
 
 
+class DiffHunk(BaseModel):
+    type: str  # "equal" | "insert" | "delete"
+    text: str
+
+
 class DiffForkData(BaseModel):
     title: str = "Branch Diff"
     branch_a_output: str = ""
     branch_b_output: str = ""
+    branch_a_label: str = "Branch A"
+    branch_b_label: str = "Branch B"
+    branch_a_tokens: int = 0
+    branch_b_tokens: int = 0
+    token_delta: Optional[int] = None
     semantic_similarity: Optional[float] = None
+    compare_mode: str = "output"  # "output" | "prompt"
+    diff_mode: str = "word"  # "word" | "line"
+    hunks: List[DiffHunk] = Field(default_factory=list)
 
 
 class CanvasNode(BaseModel):
@@ -88,9 +101,13 @@ class CanvasEdge(BaseModel):
     id: str
     source: str
     target: str
+    sourceHandle: Optional[str] = None
+    targetHandle: Optional[str] = None
+    type: Optional[str] = None
     weight: Optional[float] = Field(default=1.0, ge=0.0, le=1.0)
     attribution_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     animated: Optional[bool] = None
+    data: Optional[Dict[str, Any]] = None
 
 
 class GraphSnapshot(BaseModel):
