@@ -124,6 +124,7 @@ class CompileRequest(BaseModel):
     nodes: List[CanvasNode]
     edges: List[CanvasEdge]
     max_context_limit: int = 8192
+    target_id: Optional[str] = None
 
 
 class NodeCompilationDetail(BaseModel):
@@ -132,7 +133,17 @@ class NodeCompilationDetail(BaseModel):
     title: str
     token_count: int
     muted: bool
-    status: str  # "included", "muted", "target_runner"
+    status: str  # "included", "muted", "target_runner", "diff_target"
+
+
+class BranchCompilation(BaseModel):
+    target_id: str
+    target_title: str
+    assembled_prompt: str
+    total_context_tokens: int
+    budget_usage_percent: float
+    nodes_included: List[NodeCompilationDetail]
+    nodes_muted: List[NodeCompilationDetail]
 
 
 class CompileResponse(BaseModel):
@@ -143,3 +154,4 @@ class CompileResponse(BaseModel):
     nodes_included: List[NodeCompilationDetail]
     nodes_muted: List[NodeCompilationDetail]
     execution_target_id: Optional[str] = None
+    branch_compilations: Dict[str, BranchCompilation] = Field(default_factory=dict)
