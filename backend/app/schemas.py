@@ -115,8 +115,13 @@ class GraphSnapshot(BaseModel):
     snapshot_id: str
     timestamp: Optional[str] = None
     parent_id: Optional[str] = None
+    branch_name: str = "main"
+    label: str = ""
+    commit_message: str = ""
+    total_tokens: int = 0
     nodes: List[CanvasNode]
     edges: List[CanvasEdge]
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class CompileRequest(BaseModel):
@@ -155,3 +160,92 @@ class CompileResponse(BaseModel):
     nodes_muted: List[NodeCompilationDetail]
     execution_target_id: Optional[str] = None
     branch_compilations: Dict[str, BranchCompilation] = Field(default_factory=dict)
+
+
+class DiffRequest(BaseModel):
+    branch_a_text: str = ""
+    branch_b_text: str = ""
+    branch_a_label: str = "Branch A"
+    branch_b_label: str = "Branch B"
+    mode: str = "word"  # "word" | "line"
+
+
+class DiffResponse(BaseModel):
+    semantic_similarity: float = Field(ge=0.0, le=1.0)
+    sequence_similarity: float = Field(ge=0.0, le=1.0)
+    cosine_similarity: float = Field(ge=0.0, le=1.0)
+    bigram_similarity: float = Field(ge=0.0, le=1.0)
+    branch_a_tokens: int
+    branch_b_tokens: int
+    token_delta: int
+    added_terms: List[str] = Field(default_factory=list)
+    removed_terms: List[str] = Field(default_factory=list)
+    hunks: List[DiffHunk] = Field(default_factory=list)
+
+
+class SnapshotCreateRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    snapshot_id: Optional[str] = None
+    parent_id: Optional[str] = None
+    branch_name: str = "main"
+    label: str = ""
+    commit_message: str = ""
+    nodes: List[CanvasNode]
+    edges: List[CanvasEdge]
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SnapshotForkRequest(BaseModel):
+    branch_name: str
+    label: Optional[str] = None
+    commit_message: Optional[str] = None
+
+
+class SnapshotSummary(BaseModel):
+    workspace_id: str
+    snapshot_id: str
+    parent_id: Optional[str] = None
+    branch_name: str
+    label: str
+    commit_message: str
+    timestamp: str
+    total_tokens: int
+    node_count: int
+    edge_count: int
+
+
+class SnapshotListResponse(BaseModel):
+    workspace_id: str
+    snapshots: List[SnapshotSummary]
+    branches: List[str]
+
+
+class NodeDiffItem(BaseModel):
+    node_id: str
+    title: str
+    type: str
+    status: str  # "added" | "removed" | "modified" | "muted_changed"
+    details: str
+    token_delta: int = 0
+
+
+class SnapshotDiffRequest(BaseModel):
+    base_snapshot_id: str
+    target_snapshot_id: Optional[str] = None
+    target_nodes: Optional[List[CanvasNode]] = None
+    target_edges: Optional[List[CanvasEdge]] = None
+    max_context_limit: int = 8192
+
+
+class SnapshotDiffResponse(BaseModel):
+    base_snapshot_id: str
+    target_snapshot_id: str
+    base_tokens: int
+    target_tokens: int
+    token_delta: int
+    added_nodes: List[NodeDiffItem] = Field(default_factory=list)
+    removed_nodes: List[NodeDiffItem] = Field(default_factory=list)
+    modified_nodes: List[NodeDiffItem] = Field(default_factory=list)
+    edges_added: int = 0
+    edges_removed: int = 0
+    prompt_diff: DiffResponse
