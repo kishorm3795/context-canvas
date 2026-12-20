@@ -120,6 +120,10 @@ class DAGCompiler:
                 llm_nodes.append(node)
                 continue
 
+            if ntype == NodeType.DIFF_FORK or ntype == "diff_fork":
+                detail.status = "diff_target"
+                continue
+
             if is_muted:
                 muted_details.append(detail)
                 continue
