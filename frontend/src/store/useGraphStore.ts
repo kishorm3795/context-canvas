@@ -10,7 +10,7 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
 } from '@xyflow/react';
-import type { CompileResult } from '../types/graph';
+import type { CompileResult, NodeTypeString } from '../types/graph';
 import { estimateTokenCount } from '../utils/contextMath';
 
 export interface GraphState {
@@ -34,6 +34,9 @@ export interface GraphState {
   updateNodeData: (nodeId: string, dataPatch: Record<string, unknown>) => void;
   compileGraph: () => Promise<void>;
   resetGraph: () => void;
+  addNode: (type: NodeTypeString, position?: { x: number; y: number }) => string;
+  deleteNode: (nodeId: string) => void;
+  forkNode: (nodeId: string) => Promise<void>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -130,6 +133,64 @@ function calculateTokens(nodes: Node[]): number {
     const tokens = explicit > 0 ? explicit : estimateTokenCount(String(n.data?.content || ''));
     return sum + tokens;
   }, 0);
+}
+
+function makeNodeId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function buildDefaultNodeData(type: NodeTypeString): Record<string, unknown> {
+  switch (type) {
+    case 'system': {
+      const content = 'Follow all cited policy directives strictly without speculation.';
+      return { title: 'System Directive', content, token_count: estimateTokenCount(content), pinned: true };
+    }
+    case 'context_chunk': {
+      const content = 'Supplemental compliance evidence or retrieved RAG document snippet.';
+      return {
+        title: 'Context Chunk',
+        content,
+        token_count: estimateTokenCount(content),
+        muted: false,
+        weight: 0.75,
+      };
+    }
+    case 'memory_state': {
+      const content = 'Prior session fact: Audit scope covers Tier-1 scheduled commercial banks.';
+      return {
+        title: 'Memory Checkpoint',
+        content,
+        token_count: estimateTokenCount(content),
+        muted: false,
+      };
+    }
+    case 'prompt_query': {
+      const content = 'Summarize the mandatory compliance deadlines and escalation contacts.';
+      return { title: 'User Query', content, token_count: estimateTokenCount(content) };
+    }
+    case 'llm_runner':
+      return {
+        title: 'LLM Branch Runner',
+        model: 'llama3.2:1b',
+        temperature: 0.2,
+        total_context_tokens: 0,
+        max_context_limit: 8192,
+        output: '',
+        metrics: {},
+      };
+    case 'diff_fork':
+      return {
+        title: 'Branch Diff',
+        branch_a_label: 'Branch A',
+        branch_b_label: 'Branch B',
+        branch_a_output: '',
+        branch_b_output: '',
+        semantic_similarity: 1.0,
+        compare_mode: 'output',
+        diff_mode: 'word',
+        hunks: [],
+      };
+  }
 }
 
 function serializeNodes(nodes: Node[]) {
@@ -315,6 +376,162 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       activeBranch: 'main',
       activeSnapshotId: 'snap_004',
       isDirty: false,
+    });
+  },
+
+  addNode: (type, position) => {
+    const existingCount = get().nodes.length;
+    const id = makeNodeId(`node_${type.split('_')[0]}`);
+    const defaultPos = position ?? {
+      x: 120 + (existingCount % 3) * 40,
+      y: 120 + (existingCount % 5) * 90,
+    };
+
+    const newNode: Node = {
+      id,
+      type,
+      position: defaultPos,
+      data: buildDefaultNodeData(type),
+    };
+
+    set((state) => {
+      const nextNodes = [...state.nodes, newNode];
+      return {
+        nodes: nextNodes,
+        selectedNodeId: id,
+        totalTokens: calculateTokens(nextNodes),
+        isDirty: true,
+      };
+    });
+
+    return id;
+  },
+
+  deleteNode: (nodeId) => {
+    set((state) => {
+      const nextNodes = state.nodes.filter((n) => n.id !== nodeId);
+      const nextEdges = state.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
+      return {
+        nodes: nextNodes,
+        edges: nextEdges,
+        selectedNodeId: state.selectedNodeId === nodeId ? null : state.selectedNodeId,
+        totalTokens: calculateTokens(nextNodes),
+        isDirty: true,
+      };
+    });
+  },
+
+  forkNode: async (nodeId) => {
+    const { nodes, edges } = get();
+    const sourceNode = nodes.find((n) => n.id === nodeId);
+    if (!sourceNode) return;
+
+    if (sourceNode.type === 'llm_runner') {
+      const forkId = makeNodeId('node_llm_fork');
+      const diffId = makeNodeId('node_diff');
+      const origTitle = String(sourceNode.data?.title || sourceNode.data?.model || 'Runner A');
+
+      const forkedRunner: Node = {
+        id: forkId,
+        type: 'llm_runner',
+        position: {
+          x: sourceNode.position.x,
+          y: sourceNode.position.y + 280,
+        },
+        data: {
+          ...sourceNode.data,
+          title: `${origTitle} (Branch B)`,
+          output: sourceNode.data?.output ? `${String(sourceNode.data.output)}` : '',
+        },
+      };
+
+      const incomingEdges = edges.filter((e) => e.target === sourceNode.id);
+      const clonedEdges: Edge[] = incomingEdges.map((e) => ({
+        ...e,
+        id: makeNodeId('e_fork'),
+        target: forkId,
+        data: { ...(e.data ?? {}), branch: 'b' },
+      }));
+
+      const diffNode: Node = {
+        id: diffId,
+        type: 'diff_fork',
+        position: {
+          x: sourceNode.position.x + 440,
+          y: sourceNode.position.y + 110,
+        },
+        data: {
+          title: `A/B Diff: ${origTitle}`,
+          branch_a_label: origTitle,
+          branch_b_label: `${origTitle} (Branch B)`,
+          branch_a_output: String(sourceNode.data?.output ?? ''),
+          branch_b_output: String(forkedRunner.data?.output ?? ''),
+          compare_mode: 'output',
+          diff_mode: 'word',
+        },
+      };
+
+      const diffEdges: Edge[] = [
+        {
+          id: makeNodeId('e_diff_a'),
+          source: sourceNode.id,
+          target: diffId,
+          targetHandle: 'branch_a',
+          type: 'glowing',
+          data: { weight: 0.9, attribution_score: 0.65, branch: 'a' },
+        },
+        {
+          id: makeNodeId('e_diff_b'),
+          source: forkId,
+          target: diffId,
+          targetHandle: 'branch_b',
+          type: 'glowing',
+          data: { weight: 0.9, attribution_score: 0.85, branch: 'b' },
+        },
+      ];
+
+      set((state) => ({
+        nodes: [...state.nodes, forkedRunner, diffNode],
+        edges: [...state.edges, ...clonedEdges, ...diffEdges],
+        selectedNodeId: diffId,
+        isDirty: true,
+      }));
+
+      await get().compileGraph();
+      return;
+    }
+
+    const cloneId = makeNodeId(`node_${(sourceNode.type || 'ctx').split('_')[0]}_fork`);
+    const baseTitle = String(sourceNode.data?.title || 'Node');
+    const clonedNode: Node = {
+      id: cloneId,
+      type: sourceNode.type,
+      position: {
+        x: sourceNode.position.x + 30,
+        y: sourceNode.position.y + 230,
+      },
+      data: {
+        ...sourceNode.data,
+        title: `${baseTitle} (Fork)`,
+      },
+    };
+
+    const outgoing = edges.filter((e) => e.source === sourceNode.id);
+    const clonedOutEdges: Edge[] = outgoing.map((e) => ({
+      ...e,
+      id: makeNodeId('e_fork'),
+      source: cloneId,
+    }));
+
+    set((state) => {
+      const nextNodes = [...state.nodes, clonedNode];
+      return {
+        nodes: nextNodes,
+        edges: [...state.edges, ...clonedOutEdges],
+        selectedNodeId: cloneId,
+        totalTokens: calculateTokens(nextNodes),
+        isDirty: true,
+      };
     });
   },
 }));
