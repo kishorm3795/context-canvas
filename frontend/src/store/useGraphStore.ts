@@ -13,8 +13,10 @@ import {
 import type {
   CompileResult,
   DiffResponse,
+  GraphSnapshot,
   NodeTypeString,
   SnapshotDiffResponse,
+  SnapshotSummary,
 } from '../types/graph';
 import {
   computeLocalDiff,
@@ -30,10 +32,18 @@ export interface GraphState {
   compileResult: CompileResult | null;
   totalTokens: number;
   maxContextLimit: number;
+
+  // Phase 2: SQLite Ledger & Branching State
   workspaceId: string;
   activeBranch: string;
   activeSnapshotId: string | null;
   isDirty: boolean;
+  snapshots: SnapshotSummary[];
+  branches: string[];
+  isLedgerOpen: boolean;
+  isLedgerLoading: boolean;
+  ledgerError: string | null;
+  snapshotDiff: SnapshotDiffResponse | null;
 
   onNodesChange: OnNodesChange;
   onEdgesChange: OnEdgesChange;
@@ -43,12 +53,24 @@ export interface GraphState {
   updateNodeData: (nodeId: string, dataPatch: Record<string, unknown>) => void;
   compileGraph: () => Promise<void>;
   resetGraph: () => void;
+
+  // Phase 2: Node Creation, Fork & Diff Actions
   addNode: (type: NodeTypeString, position?: { x: number; y: number }) => string;
   deleteNode: (nodeId: string) => void;
   forkNode: (nodeId: string) => Promise<void>;
   syncAndDiffNode: (nodeId: string, forceSyncUpstream?: boolean) => Promise<void>;
   swapDiffBranches: (nodeId: string) => Promise<void>;
   spawnDiffNodeFromSnapshot: (diff: SnapshotDiffResponse, baseText: string, targetText: string) => void;
+
+  // Phase 2: SQLite Snapshot Ledger Actions
+  setLedgerOpen: (open: boolean) => void;
+  fetchSnapshots: (branchFilter?: string | null) => Promise<void>;
+  saveSnapshot: (commitMessage?: string, label?: string) => Promise<GraphSnapshot | null>;
+  loadSnapshot: (snapshotId: string) => Promise<void>;
+  forkSnapshotBranch: (snapshotId: string, branchName: string, commitMessage?: string) => Promise<void>;
+  deleteSnapshot: (snapshotId: string) => Promise<void>;
+  diffSnapshotAgainstLive: (baseSnapshotId: string) => Promise<void>;
+  clearSnapshotDiff: () => void;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -261,10 +283,17 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   compileResult: null,
   totalTokens: calculateTokens(INITIAL_NODES),
   maxContextLimit: 8192,
+
   workspaceId: 'ws_01',
   activeBranch: 'main',
   activeSnapshotId: 'snap_004',
   isDirty: false,
+  snapshots: [],
+  branches: ['main'],
+  isLedgerOpen: false,
+  isLedgerLoading: false,
+  ledgerError: null,
+  snapshotDiff: null,
 
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
@@ -394,6 +423,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           isCompiling: false,
         });
 
+        // Refresh any diff_fork nodes connected to compiled runners
         const diffNodes = get().nodes.filter((n) => n.type === 'diff_fork');
         for (const dn of diffNodes) {
           await get().syncAndDiffNode(dn.id, true);
@@ -422,6 +452,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       activeBranch: 'main',
       activeSnapshotId: 'snap_004',
       isDirty: false,
+      snapshotDiff: null,
     });
   },
 
@@ -548,6 +579,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       return;
     }
 
+    // Fork a context, memory, prompt, or system node as an experimental sibling
     const cloneId = makeNodeId(`node_${(sourceNode.type || 'ctx').split('_')[0]}_fork`);
     const baseTitle = String(sourceNode.data?.title || 'Node');
     const clonedNode: Node = {
@@ -676,4 +708,195 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       isDirty: true,
     }));
   },
+
+  setLedgerOpen: (open) => {
+    set({ isLedgerOpen: open });
+    if (open) {
+      void get().fetchSnapshots();
+    }
+  },
+
+  fetchSnapshots: async (branchFilter = null) => {
+    const { workspaceId } = get();
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      if (branchFilter) params.set('branch_name', branchFilter);
+      const res = await fetch(`/api/snapshots?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        snapshots: SnapshotSummary[];
+        branches: string[];
+      };
+      set({
+        snapshots: data.snapshots,
+        branches: data.branches,
+        isLedgerLoading: false,
+      });
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Unable to reach SQLite ledger API',
+      });
+    }
+  },
+
+  saveSnapshot: async (commitMessage = '', label = '') => {
+    const { workspaceId, activeSnapshotId, activeBranch, nodes, edges } = get();
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch('/api/snapshots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          parent_id: activeSnapshotId,
+          branch_name: activeBranch,
+          label: label || `${activeBranch} checkpoint`,
+          commit_message: commitMessage || `Snapshot on ${activeBranch}`,
+          nodes: serializeNodes(nodes),
+          edges: serializeEdges(edges),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const saved = (await res.json()) as GraphSnapshot;
+      set({
+        activeSnapshotId: saved.snapshot_id,
+        isDirty: false,
+        isLedgerLoading: false,
+      });
+      await get().fetchSnapshots();
+      return saved;
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to save snapshot',
+      });
+      return null;
+    }
+  },
+
+  loadSnapshot: async (snapshotId) => {
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch(`/api/snapshots/${encodeURIComponent(snapshotId)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const snap = (await res.json()) as GraphSnapshot;
+
+      const hydratedNodes: Node[] = snap.nodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+      }));
+      const hydratedEdges: Edge[] = snap.edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        targetHandle: e.targetHandle ?? undefined,
+        type: e.type || 'glowing',
+        data: e.data ?? {
+          weight: e.weight ?? 1.0,
+          attribution_score: e.attribution_score ?? undefined,
+        },
+      }));
+
+      set({
+        nodes: hydratedNodes,
+        edges: hydratedEdges,
+        selectedNodeId: null,
+        compileResult: null,
+        totalTokens: calculateTokens(hydratedNodes),
+        activeBranch: snap.branch_name || 'main',
+        activeSnapshotId: snap.snapshot_id,
+        isDirty: false,
+        isLedgerLoading: false,
+      });
+      await get().compileGraph();
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to load snapshot',
+      });
+    }
+  },
+
+  forkSnapshotBranch: async (snapshotId, branchName, commitMessage) => {
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch(`/api/snapshots/${encodeURIComponent(snapshotId)}/fork`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branch_name: branchName,
+          commit_message: commitMessage,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const forked = (await res.json()) as GraphSnapshot;
+      set({
+        activeBranch: forked.branch_name || branchName,
+        activeSnapshotId: forked.snapshot_id,
+        isDirty: false,
+        isLedgerLoading: false,
+      });
+      await get().loadSnapshot(forked.snapshot_id);
+      await get().fetchSnapshots();
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to fork snapshot branch',
+      });
+    }
+  },
+
+  deleteSnapshot: async (snapshotId) => {
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch(`/api/snapshots/${encodeURIComponent(snapshotId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (get().activeSnapshotId === snapshotId) {
+        set({ activeSnapshotId: null });
+      }
+      await get().fetchSnapshots();
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to delete snapshot',
+      });
+    }
+  },
+
+  diffSnapshotAgainstLive: async (baseSnapshotId) => {
+    const { nodes, edges, maxContextLimit } = get();
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch('/api/snapshots/diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_snapshot_id: baseSnapshotId,
+          target_nodes: serializeNodes(nodes),
+          target_edges: serializeEdges(edges),
+          max_context_limit: maxContextLimit,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const diff = (await res.json()) as SnapshotDiffResponse;
+      set({
+        snapshotDiff: diff,
+        isLedgerLoading: false,
+      });
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to compute snapshot diff',
+      });
+    }
+  },
+
+  clearSnapshotDiff: () => set({ snapshotDiff: null }),
 }));
