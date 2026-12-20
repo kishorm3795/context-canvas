@@ -7,11 +7,14 @@ from typing import Any, Dict
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.diff_engine import compute_text_diff
 from app.graph_compiler import DAGCompiler
 from app.ledger import SQLiteLedger
 from app.schemas import (
     CompileRequest,
     CompileResponse,
+    DiffRequest,
+    DiffResponse,
     GraphSnapshot,
 )
 
@@ -188,7 +191,19 @@ async def compile_canvas_graph(request: CompileRequest) -> CompileResponse:
             nodes=request.nodes,
             edges=request.edges,
             max_context_limit=request.max_context_limit,
+            target_id=request.target_id,
         )
         return compiler.compile()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Compilation error: {str(exc)}")
+
+
+@app.post("/api/diff", response_model=DiffResponse)
+async def compute_branch_diff(request: DiffRequest) -> DiffResponse:
+    """Computes inline word/line diff hunks and semantic similarity between Branch A and Branch B."""
+    mode = request.mode if request.mode in ("word", "line") else "word"
+    return compute_text_diff(
+        branch_a_text=request.branch_a_text,
+        branch_b_text=request.branch_b_text,
+        mode=mode,
+    )
