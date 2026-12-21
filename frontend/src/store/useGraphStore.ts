@@ -11,9 +11,12 @@ import {
   applyNodeChanges,
 } from '@xyflow/react';
 import type {
+  AttributionResponse,
   CompileResult,
   DiffResponse,
   GraphSnapshot,
+  InferenceMode,
+  LLMMetrics,
   NodeTypeString,
   SnapshotDiffResponse,
   SnapshotSummary,
@@ -23,6 +26,16 @@ import {
   estimateTokenCount,
   resolveDiffInputs,
 } from '../utils/contextMath';
+import { streamInference } from '../utils/streamClient';
+
+const streamControllers = new Map<string, AbortController>();
+
+function abortAllStreams(): void {
+  for (const controller of streamControllers.values()) {
+    controller.abort();
+  }
+  streamControllers.clear();
+}
 
 export interface GraphState {
   nodes: Node[];
@@ -71,6 +84,16 @@ export interface GraphState {
   deleteSnapshot: (snapshotId: string) => Promise<void>;
   diffSnapshotAgainstLive: (baseSnapshotId: string) => Promise<void>;
   clearSnapshotDiff: () => void;
+
+  // Phase 3: Live Streaming & Leave-One-Out Attribution State & Actions
+  streamingNodeIds: Record<string, boolean>;
+  attributingNodeId: string | null;
+  lastAttributionResult: AttributionResponse | null;
+  activeInferenceMode: InferenceMode | null;
+  lastFallbackReason: string | null;
+  runLLMStream: (nodeId: string) => Promise<void>;
+  stopLLMStream: (nodeId: string) => void;
+  runAttribution: (nodeId: string) => Promise<void>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -295,6 +318,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   ledgerError: null,
   snapshotDiff: null,
 
+  streamingNodeIds: {},
+  attributingNodeId: null,
+  lastAttributionResult: null,
+  activeInferenceMode: null,
+  lastFallbackReason: null,
+
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
       (c) => c.type === 'remove' || c.type === 'add' || (c.type === 'position' && c.dragging === false)
@@ -343,21 +372,38 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   toggleMute: (nodeId) => {
     set((state) => {
+      const target = state.nodes.find((n) => n.id === nodeId);
+      const nextMuted = !Boolean(target?.data?.muted);
+
       const updatedNodes = state.nodes.map((node) => {
-        if (node.id === nodeId) {
-          return {
-            ...node,
-            data: {
-              ...node.data,
-              muted: !node.data.muted,
-            },
-          };
-        }
-        return node;
+        if (node.id !== nodeId) return node;
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            muted: nextMuted,
+            attribution_score: nextMuted ? 0 : undefined,
+            token_attention: [],
+            token_highlights: [],
+          },
+        };
+      });
+
+      const updatedEdges = state.edges.map((edge) => {
+        if (edge.source !== nodeId) return edge;
+        return {
+          ...edge,
+          data: {
+            ...(edge.data ?? {}),
+            muted: nextMuted,
+            attribution_score: nextMuted ? 0 : undefined,
+          },
+        };
       });
 
       return {
         nodes: updatedNodes,
+        edges: updatedEdges,
         totalTokens: calculateTokens(updatedNodes),
         isDirty: true,
       };
@@ -369,10 +415,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       const updatedNodes = state.nodes.map((node) => {
         if (node.id !== nodeId) return node;
 
+        const prevContent = typeof node.data?.content === 'string' ? node.data.content : undefined;
+        const contentChanged =
+          typeof dataPatch.content === 'string' && dataPatch.content !== prevContent;
+
         const nextData: Record<string, unknown> = {
           ...node.data,
           ...dataPatch,
         };
+
+        if (contentChanged) {
+          if (!('attribution_score' in dataPatch)) {
+            nextData.attribution_score = undefined;
+          }
+          if (!('token_attention' in dataPatch)) {
+            nextData.token_attention = [];
+          }
+          if (!('token_highlights' in dataPatch)) {
+            nextData.token_highlights = [];
+          }
+        }
 
         if (
           typeof dataPatch.content === 'string' &&
@@ -443,6 +505,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   resetGraph: () => {
+    abortAllStreams();
     set({
       nodes: INITIAL_NODES,
       edges: INITIAL_EDGES,
@@ -453,6 +516,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       activeSnapshotId: 'snap_004',
       isDirty: false,
       snapshotDiff: null,
+      streamingNodeIds: {},
+      attributingNodeId: null,
+      lastAttributionResult: null,
+      activeInferenceMode: null,
+      lastFallbackReason: null,
     });
   },
 
@@ -485,6 +553,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   deleteNode: (nodeId) => {
+    get().stopLLMStream(nodeId);
     set((state) => {
       const nextNodes = state.nodes.filter((n) => n.id !== nodeId);
       const nextEdges = state.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
@@ -519,6 +588,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           ...sourceNode.data,
           title: `${origTitle} (Branch B)`,
           output: sourceNode.data?.output ? `${String(sourceNode.data.output)}` : '',
+          is_streaming: false,
         },
       };
 
@@ -777,7 +847,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   loadSnapshot: async (snapshotId) => {
-    set({ isLedgerLoading: true, ledgerError: null });
+    abortAllStreams();
+    set({
+      isLedgerLoading: true,
+      ledgerError: null,
+      streamingNodeIds: {},
+      attributingNodeId: null,
+      lastAttributionResult: null,
+      activeInferenceMode: null,
+      lastFallbackReason: null,
+    });
     try {
       const res = await fetch(`/api/snapshots/${encodeURIComponent(snapshotId)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -787,7 +866,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         id: n.id,
         type: n.type,
         position: n.position,
-        data: n.data,
+        data:
+          n.type === 'llm_runner'
+            ? { ...n.data, is_streaming: false }
+            : n.data,
       }));
       const hydratedEdges: Edge[] = snap.edges.map((e) => ({
         id: e.id,
@@ -899,4 +981,350 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   clearSnapshotDiff: () => set({ snapshotDiff: null }),
+
+  stopLLMStream: (nodeId) => {
+    const existing = streamControllers.get(nodeId);
+    if (existing) {
+      existing.abort();
+      streamControllers.delete(nodeId);
+    }
+
+    set((state) => {
+      const nextStreaming = { ...state.streamingNodeIds };
+      delete nextStreaming[nodeId];
+
+      return {
+        streamingNodeIds: nextStreaming,
+        nodes: state.nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  is_streaming: false,
+                },
+              }
+            : n
+        ),
+      };
+    });
+  },
+
+  runLLMStream: async (nodeId) => {
+    const targetNode = get().nodes.find((n) => n.id === nodeId);
+    if (!targetNode || targetNode.type !== 'llm_runner') return;
+
+    const priorController = streamControllers.get(nodeId);
+    if (priorController) {
+      priorController.abort();
+      streamControllers.delete(nodeId);
+    }
+
+    const controller = new AbortController();
+    streamControllers.set(nodeId, controller);
+
+    set((state) => ({
+      streamingNodeIds: { ...state.streamingNodeIds, [nodeId]: true },
+      nodes: state.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                is_streaming: true,
+                output: '',
+                fallback_reason: null,
+              },
+            }
+          : n
+      ),
+    }));
+
+    const { nodes, edges, maxContextLimit, workspaceId } = get();
+    const model = typeof targetNode.data?.model === 'string' ? targetNode.data.model : undefined;
+    const temperature =
+      typeof targetNode.data?.temperature === 'number' ? targetNode.data.temperature : undefined;
+    const topP = typeof targetNode.data?.top_p === 'number' ? targetNode.data.top_p : undefined;
+
+    let completedViaDone = false;
+
+    try {
+      await streamInference(
+        {
+          workspace_id: workspaceId,
+          target_id: nodeId,
+          nodes: serializeNodes(nodes),
+          edges: serializeEdges(edges),
+          max_context_limit: maxContextLimit,
+          model,
+          temperature,
+          top_p: topP,
+        },
+        {
+          onStart: (evt) => {
+            if (streamControllers.get(nodeId) !== controller) return;
+            set((state) => ({
+              activeInferenceMode: evt.inference_mode,
+              lastFallbackReason: evt.fallback_reason ?? null,
+              nodes: state.nodes.map((n) =>
+                n.id === nodeId
+                  ? {
+                      ...n,
+                      data: {
+                        ...n.data,
+                        inference_mode: evt.inference_mode,
+                        fallback_reason: evt.fallback_reason ?? null,
+                        total_context_tokens: evt.total_context_tokens,
+                      },
+                    }
+                  : n
+              ),
+            }));
+          },
+          onToken: (evt) => {
+            if (streamControllers.get(nodeId) !== controller) return;
+            set((state) => ({
+              activeInferenceMode: evt.inference_mode,
+              nodes: state.nodes.map((n) =>
+                n.id === nodeId
+                  ? {
+                      ...n,
+                      data: {
+                        ...n.data,
+                        output: `${String(n.data?.output ?? '')}${evt.token}`,
+                        inference_mode: evt.inference_mode,
+                      },
+                    }
+                  : n
+              ),
+            }));
+          },
+          onDone: (evt) => {
+            if (streamControllers.get(nodeId) !== controller) return;
+            completedViaDone = true;
+            set((state) => {
+              const nextStreaming = { ...state.streamingNodeIds };
+              delete nextStreaming[nodeId];
+
+              return {
+                streamingNodeIds: nextStreaming,
+                activeInferenceMode: evt.inference_mode,
+                lastFallbackReason: evt.fallback_reason ?? null,
+                isDirty: true,
+                nodes: state.nodes.map((n) =>
+                  n.id === nodeId
+                    ? {
+                        ...n,
+                        data: {
+                          ...n.data,
+                          output: evt.output,
+                          metrics: evt.metrics,
+                          inference_mode: evt.inference_mode,
+                          fallback_reason: evt.fallback_reason ?? null,
+                          total_context_tokens: evt.total_context_tokens,
+                          is_streaming: false,
+                        },
+                      }
+                    : n
+                ),
+              };
+            });
+          },
+        },
+        controller.signal
+      );
+
+      if (streamControllers.get(nodeId) === controller) {
+        if (!completedViaDone) {
+          set((state) => {
+            const nextStreaming = { ...state.streamingNodeIds };
+            delete nextStreaming[nodeId];
+            return {
+              streamingNodeIds: nextStreaming,
+              nodes: state.nodes.map((n) =>
+                n.id === nodeId
+                  ? { ...n, data: { ...n.data, is_streaming: false } }
+                  : n
+              ),
+            };
+          });
+        }
+
+        const currentState = get();
+        const downstreamDiffNodes = currentState.nodes.filter(
+          (n) =>
+            n.type === 'diff_fork' &&
+            currentState.edges.some((e) => e.source === nodeId && e.target === n.id)
+        );
+        for (const dn of downstreamDiffNodes) {
+          await get().syncAndDiffNode(dn.id, true);
+        }
+      }
+    } catch (err) {
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError');
+
+      if (isAbort) {
+        if (streamControllers.get(nodeId) === controller) {
+          set((state) => {
+            const nextStreaming = { ...state.streamingNodeIds };
+            delete nextStreaming[nodeId];
+            return {
+              streamingNodeIds: nextStreaming,
+              nodes: state.nodes.map((n) =>
+                n.id === nodeId
+                  ? { ...n, data: { ...n.data, is_streaming: false } }
+                  : n
+              ),
+            };
+          });
+        }
+      } else {
+        const reason = err instanceof Error ? err.message : 'Inference stream failed';
+        set((state) => {
+          const nextStreaming = { ...state.streamingNodeIds };
+          delete nextStreaming[nodeId];
+          return {
+            streamingNodeIds: nextStreaming,
+            activeInferenceMode: 'fallback',
+            lastFallbackReason: reason,
+            nodes: state.nodes.map((n) => {
+              if (n.id !== nodeId) return n;
+              const prevMetrics = (n.data?.metrics as LLMMetrics | undefined) ?? {};
+              return {
+                ...n,
+                data: {
+                  ...n.data,
+                  is_streaming: false,
+                  inference_mode: 'fallback',
+                  fallback_reason: reason,
+                  metrics: {
+                    ...prevMetrics,
+                    inference_mode: 'fallback',
+                    fallback_reason: reason,
+                  },
+                },
+              };
+            }),
+          };
+        });
+      }
+    } finally {
+      if (streamControllers.get(nodeId) === controller) {
+        streamControllers.delete(nodeId);
+      }
+    }
+  },
+
+  runAttribution: async (nodeId) => {
+    const targetNode = get().nodes.find((n) => n.id === nodeId);
+    if (!targetNode || targetNode.type !== 'llm_runner') return;
+
+    set({ attributingNodeId: nodeId });
+
+    try {
+      const { workspaceId, nodes, edges, maxContextLimit } = get();
+      const model = typeof targetNode.data?.model === 'string' ? targetNode.data.model : undefined;
+      const temperature =
+        typeof targetNode.data?.temperature === 'number' ? targetNode.data.temperature : undefined;
+      const topP = typeof targetNode.data?.top_p === 'number' ? targetNode.data.top_p : undefined;
+
+      const res = await fetch('/api/attribution', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          target_id: nodeId,
+          nodes: serializeNodes(nodes),
+          edges: serializeEdges(edges),
+          max_context_limit: maxContextLimit,
+          model,
+          temperature,
+          top_p: topP,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const data = (await res.json()) as AttributionResponse;
+
+      set((state) => {
+        const nodeById = new Map(state.nodes.map((n) => [n.id, n]));
+
+        const updatedNodes = state.nodes.map((n) => {
+          const detail = data.node_attributions[n.id];
+          if (detail) {
+            const isMuted = Boolean(detail.muted || n.data?.muted);
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                attribution_score: isMuted ? 0 : detail.attribution_score,
+                token_attention: isMuted ? [] : detail.token_attention,
+                token_highlights: isMuted ? [] : detail.token_highlights,
+              },
+            };
+          }
+
+          if (n.id === nodeId) {
+            const prevMetrics = (n.data?.metrics as LLMMetrics | undefined) ?? {};
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                inference_mode: data.inference_mode,
+                fallback_reason: data.fallback_reason ?? null,
+                metrics: {
+                  ...prevMetrics,
+                  ...data.metrics,
+                  inference_mode: data.inference_mode,
+                  fallback_reason: data.fallback_reason ?? null,
+                },
+              },
+            };
+          }
+
+          return n;
+        });
+
+        const updatedEdges = state.edges.map((e) => {
+          if (!Object.prototype.hasOwnProperty.call(data.edge_attributions, e.id)) {
+            return e;
+          }
+          const srcNode = nodeById.get(e.source);
+          const srcDetail = data.node_attributions[e.source];
+          const sourceMuted = Boolean(srcDetail?.muted ?? srcNode?.data?.muted);
+          const score = sourceMuted ? 0 : data.edge_attributions[e.id];
+          return {
+            ...e,
+            data: {
+              ...(e.data ?? {}),
+              attribution_score: score,
+              muted: sourceMuted,
+            },
+          };
+        });
+
+        return {
+          nodes: updatedNodes,
+          edges: updatedEdges,
+          lastAttributionResult: data,
+          activeInferenceMode: data.inference_mode,
+          lastFallbackReason: data.fallback_reason ?? null,
+        };
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Attribution request failed';
+      set({
+        lastFallbackReason: reason,
+      });
+    } finally {
+      set((state) => ({
+        attributingNodeId: state.attributingNodeId === nodeId ? null : state.attributingNodeId,
+      }));
+    }
+  },
 }));
