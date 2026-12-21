@@ -6,9 +6,18 @@ export type NodeTypeString =
   | 'llm_runner'
   | 'diff_fork';
 
+export type InferenceMode = 'ollama' | 'fallback';
+
 export interface TokenHighlight {
   token: string;
   score: number;
+}
+
+export interface TokenAttentionItem {
+  token: string;
+  score: number;
+  start: number;
+  end: number;
 }
 
 export interface SystemNodeData {
@@ -16,6 +25,9 @@ export interface SystemNodeData {
   content: string;
   token_count: number;
   pinned?: boolean;
+  attribution_score?: number;
+  token_highlights?: TokenHighlight[];
+  token_attention?: TokenAttentionItem[];
 }
 
 export interface ContextChunkData {
@@ -26,6 +38,7 @@ export interface ContextChunkData {
   weight: number;
   attribution_score?: number;
   token_highlights?: TokenHighlight[];
+  token_attention?: TokenAttentionItem[];
 }
 
 export interface MemoryStateData {
@@ -33,28 +46,41 @@ export interface MemoryStateData {
   content: string;
   token_count: number;
   muted?: boolean;
+  attribution_score?: number;
+  token_highlights?: TokenHighlight[];
+  token_attention?: TokenAttentionItem[];
 }
 
 export interface PromptQueryData {
   title: string;
   content: string;
   token_count: number;
+  attribution_score?: number;
+  token_highlights?: TokenHighlight[];
+  token_attention?: TokenAttentionItem[];
 }
 
 export interface LLMMetrics {
   ttft_ms?: number;
   tokens_per_sec?: number;
   total_time_ms?: number;
+  completion_tokens?: number;
+  inference_mode?: InferenceMode;
+  fallback_reason?: string | null;
 }
 
 export interface LLMRunnerData {
   title?: string;
   model: string;
   temperature: number;
+  top_p?: number;
   total_context_tokens: number;
   max_context_limit: number;
   output?: string;
   metrics: LLMMetrics;
+  is_streaming?: boolean;
+  inference_mode?: InferenceMode;
+  fallback_reason?: string | null;
 }
 
 export interface DiffHunk {
@@ -100,6 +126,7 @@ export interface CanvasEdgeData {
   targetHandle?: string;
   weight?: number;
   attribution_score?: number;
+  muted?: boolean;
 }
 
 export interface NodeCompilationDetail {
@@ -202,4 +229,97 @@ export interface SnapshotDiffResponse {
   edges_added: number;
   edges_removed: number;
   prompt_diff: DiffResponse;
+}
+
+export interface NodeAttributionDetail {
+  node_id: string;
+  node_type: string;
+  title: string;
+  muted: boolean;
+  attribution_score: number;
+  raw_delta: number;
+  ablation_similarity: number;
+  token_count: number;
+  token_attention: TokenAttentionItem[];
+  token_highlights: TokenHighlight[];
+}
+
+export interface AttributionResponse {
+  target_id: string;
+  model: string;
+  inference_mode: InferenceMode;
+  fallback_reason?: string | null;
+  baseline_output: string;
+  node_attributions: Record<string, NodeAttributionDetail>;
+  edge_attributions: Record<string, number>;
+  metrics: LLMMetrics;
+}
+
+export interface StreamStartEvent {
+  target_id: string;
+  model: string;
+  inference_mode: InferenceMode;
+  fallback_reason?: string | null;
+  total_context_tokens: number;
+  assembled_prompt: string;
+}
+
+export interface StreamTokenEvent {
+  token: string;
+  index: number;
+  elapsed_ms: number;
+  inference_mode: InferenceMode;
+}
+
+export interface StreamDoneEvent {
+  target_id: string;
+  model: string;
+  inference_mode: InferenceMode;
+  fallback_reason?: string | null;
+  output: string;
+  total_context_tokens: number;
+  metrics: LLMMetrics;
+}
+
+export interface SerializedCanvasNode {
+  id: string;
+  type: string;
+  position: { x: number; y: number };
+  data: Record<string, unknown>;
+}
+
+export interface SerializedCanvasEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+  type?: string | null;
+  weight?: number | null;
+  attribution_score?: number | null;
+  data?: Record<string, unknown> | null;
+}
+
+export interface InferenceStreamRequest {
+  workspace_id?: string;
+  target_id?: string | null;
+  nodes: SerializedCanvasNode[];
+  edges: SerializedCanvasEdge[];
+  max_context_limit?: number;
+  prompt?: string | null;
+  model?: string | null;
+  temperature?: number | null;
+  top_p?: number | null;
+}
+
+export interface AttributionRequest {
+  workspace_id?: string;
+  target_id?: string | null;
+  nodes: SerializedCanvasNode[];
+  edges: SerializedCanvasEdge[];
+  max_context_limit?: number;
+  baseline_output?: string | null;
+  model?: string | null;
+  temperature?: number | null;
+  top_p?: number | null;
 }
