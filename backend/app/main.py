@@ -2,20 +2,35 @@ from __future__ import annotations
 
 import time
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
+from app.attribution import compute_leave_one_out_attribution
 from app.diff_engine import compute_snapshot_diff, compute_text_diff
-from app.graph_compiler import DAGCompiler
+from app.graph_compiler import DAGCompiler, estimate_token_count
+from app.inference import (
+    get_ollama_base_url,
+    get_ollama_connect_timeout,
+    get_ollama_read_timeout,
+    stream_inference_events,
+)
 from app.ledger import SQLiteLedger
 from app.schemas import (
+    AttributionRequest,
+    AttributionResponse,
+    CanvasEdge,
+    CanvasNode,
     CompileRequest,
     CompileResponse,
     DiffRequest,
     DiffResponse,
     GraphSnapshot,
+    InferenceStreamRequest,
+    NodeType,
     SnapshotCreateRequest,
     SnapshotDiffRequest,
     SnapshotDiffResponse,
@@ -133,20 +148,50 @@ async def _ensure_ledger(target_app: FastAPI) -> SQLiteLedger:
     return ledger
 
 
+async def _ensure_ollama_client(target_app: FastAPI) -> httpx.AsyncClient:
+    client = getattr(target_app.state, "ollama_client", None)
+    if client is None:
+        client = httpx.AsyncClient(
+            base_url=get_ollama_base_url(),
+            timeout=httpx.Timeout(
+                get_ollama_read_timeout(),
+                connect=get_ollama_connect_timeout(),
+            ),
+        )
+        target_app.state.ollama_client = client
+        target_app.state._owns_ollama_client = True
+    return client
+
+
 @asynccontextmanager
 async def lifespan(target_app: FastAPI):
     await _ensure_ledger(target_app)
-    yield
+    await _ensure_ollama_client(target_app)
+    try:
+        yield
+    finally:
+        if getattr(target_app.state, "_owns_ollama_client", False):
+            client = getattr(target_app.state, "ollama_client", None)
+            if client is not None:
+                await client.aclose()
+            if hasattr(target_app.state, "ollama_client"):
+                delattr(target_app.state, "ollama_client")
+            if hasattr(target_app.state, "_owns_ollama_client"):
+                delattr(target_app.state, "_owns_ollama_client")
 
 
 async def get_ledger(request: Request) -> SQLiteLedger:
     return await _ensure_ledger(request.app)
 
 
+async def get_ollama_client(request: Request) -> httpx.AsyncClient:
+    return await _ensure_ollama_client(request.app)
+
+
 app = FastAPI(
     title="Loom / ContextGraph Engine",
     description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
@@ -166,8 +211,15 @@ async def health_check() -> Dict[str, Any]:
         "status": "healthy",
         "service": "loom-context-engine",
         "timestamp": time.time(),
-        "version": "0.2.0",
-        "features": ["dag_compiler", "diff_fork", "sqlite_ledger"],
+        "version": "0.3.0",
+        "features": [
+            "dag_compiler",
+            "diff_fork",
+            "sqlite_ledger",
+            "ollama_streaming",
+            "leave_one_out_attribution",
+            "attention_heatmaps",
+        ],
     }
 
 
@@ -303,3 +355,169 @@ async def delete_snapshot(
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Snapshot '{snapshot_id}' not found")
     return {"deleted": True, "snapshot_id": snapshot_id}
+
+
+def _resolve_target_runner(
+    nodes: List[CanvasNode],
+    edges: List[CanvasEdge],
+    max_context_limit: int,
+    target_id: Optional[str],
+    require_runner: bool,
+) -> Optional[CanvasNode]:
+    node_map = {n.id: n for n in nodes}
+    if target_id is not None:
+        target_node = node_map.get(target_id)
+        if target_node is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target node '{target_id}' not found in canvas nodes.",
+            )
+        if target_node.type not in (NodeType.LLM_RUNNER, "llm_runner"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target node '{target_id}' must be of type 'llm_runner' (got '{target_node.type}').",
+            )
+        return target_node
+
+    sorted_ids = DAGCompiler(
+        nodes=nodes,
+        edges=edges,
+        max_context_limit=max_context_limit,
+    ).topological_sort()
+    for nid in sorted_ids:
+        candidate = node_map[nid]
+        if candidate.type in (NodeType.LLM_RUNNER, "llm_runner"):
+            return candidate
+
+    if require_runner:
+        raise HTTPException(
+            status_code=400,
+            detail="No 'llm_runner' target node found in canvas graph.",
+        )
+    return None
+
+
+@app.post("/api/inference/stream")
+async def stream_inference(
+    request: InferenceStreamRequest,
+    ollama_client: httpx.AsyncClient = Depends(get_ollama_client),
+) -> StreamingResponse:
+    """
+    Stream LLM completion tokens via SSE (`start`, `token`, `done`) from local Ollama,
+    automatically falling back to deterministic context-grounded heuristic streaming
+    when Ollama is unreachable or fails (never returning 5xx).
+    """
+    if request.nodes:
+        target_node = _resolve_target_runner(
+            nodes=request.nodes,
+            edges=request.edges,
+            max_context_limit=request.max_context_limit,
+            target_id=request.target_id,
+            require_runner=False,
+        )
+        resolved_target_id = target_node.id if target_node is not None else (request.target_id or "canvas_target")
+        compiled = DAGCompiler(
+            nodes=request.nodes,
+            edges=request.edges,
+            max_context_limit=request.max_context_limit,
+            target_id=target_node.id if target_node is not None else None,
+        ).compile()
+        assembled_prompt = compiled.assembled_prompt
+        total_context_tokens = compiled.total_context_tokens
+        model = str(
+            request.model
+            or (target_node.data.get("model") if target_node is not None else None)
+            or "llama3.2:1b"
+        )
+        raw_temp = (
+            request.temperature
+            if request.temperature is not None
+            else (target_node.data.get("temperature") if target_node is not None else None)
+        )
+        raw_top_p = (
+            request.top_p
+            if request.top_p is not None
+            else (target_node.data.get("top_p") if target_node is not None else None)
+        )
+        temperature = float(raw_temp) if raw_temp is not None else 0.2
+        top_p = float(raw_top_p) if raw_top_p is not None else 0.9
+        empty_reason = "Compiled prompt is empty (no active upstream inputs)"
+    elif request.prompt is not None and request.prompt.strip():
+        assembled_prompt = request.prompt
+        total_context_tokens = estimate_token_count(assembled_prompt)
+        resolved_target_id = request.target_id or "direct_prompt"
+        model = str(request.model or "llama3.2:1b")
+        temperature = float(request.temperature) if request.temperature is not None else 0.2
+        top_p = float(request.top_p) if request.top_p is not None else 0.9
+        empty_reason = None
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either canvas nodes or non-empty prompt text for inference.",
+        )
+
+    event_stream = stream_inference_events(
+        ollama_client=ollama_client,
+        assembled_prompt=assembled_prompt,
+        target_id=resolved_target_id,
+        model=model,
+        temperature=temperature,
+        top_p=top_p,
+        total_context_tokens=total_context_tokens,
+        empty_prompt_fallback_reason=empty_reason,
+    )
+    return StreamingResponse(
+        event_stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/attribution", response_model=AttributionResponse)
+async def run_attribution(
+    request: AttributionRequest,
+    ollama_client: httpx.AsyncClient = Depends(get_ollama_client),
+) -> AttributionResponse:
+    """
+    Compute leave-one-out ablation attribution across all active (non-muted)
+    upstream input nodes feeding a target `llm_runner` node, plus span-exact
+    token-level attention scores.
+    """
+    target_node = _resolve_target_runner(
+        nodes=request.nodes,
+        edges=request.edges,
+        max_context_limit=request.max_context_limit,
+        target_id=request.target_id,
+        require_runner=True,
+    )
+    assert target_node is not None
+
+    model = str(request.model or target_node.data.get("model") or "llama3.2:1b")
+    raw_temp = (
+        request.temperature
+        if request.temperature is not None
+        else target_node.data.get("temperature")
+    )
+    raw_top_p = (
+        request.top_p
+        if request.top_p is not None
+        else target_node.data.get("top_p")
+    )
+    temperature = float(raw_temp) if raw_temp is not None else 0.2
+    top_p = float(raw_top_p) if raw_top_p is not None else 0.9
+
+    return await compute_leave_one_out_attribution(
+        nodes=request.nodes,
+        edges=request.edges,
+        target_id=target_node.id,
+        ollama_client=ollama_client,
+        max_context_limit=request.max_context_limit,
+        baseline_output_override=request.baseline_output,
+        model=model,
+        temperature=temperature,
+        top_p=top_p,
+    )

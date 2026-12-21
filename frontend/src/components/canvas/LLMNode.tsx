@@ -1,8 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Cpu, Zap, Activity, Gauge, Play, GitFork, Trash2 } from 'lucide-react';
+import {
+  Cpu,
+  Zap,
+  Activity,
+  Gauge,
+  Play,
+  Square,
+  Sparkles,
+  GitFork,
+  Trash2,
+  Radio,
+  AlertTriangle,
+} from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
-import type { LLMMetrics } from '../../types/graph';
+import type { InferenceMode, LLMMetrics } from '../../types/graph';
 
 const MODEL_OPTIONS = ['llama3.2:1b', 'llama3.2:3b', 'mistral:7b', 'qwen2.5:1.5b'];
 
@@ -10,29 +22,26 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const updateNodeData = useGraphStore((s) => s.updateNodeData);
   const forkNode = useGraphStore((s) => s.forkNode);
   const deleteNode = useGraphStore((s) => s.deleteNode);
+  const runLLMStream = useGraphStore((s) => s.runLLMStream);
+  const stopLLMStream = useGraphStore((s) => s.stopLLMStream);
+  const runAttribution = useGraphStore((s) => s.runAttribution);
+  const streamingNodeIds = useGraphStore((s) => s.streamingNodeIds);
+  const attributingNodeId = useGraphStore((s) => s.attributingNodeId);
   const compileResult = useGraphStore((s) => s.compileResult);
-  const [isRunningAttribution, setIsRunningAttribution] = useState(false);
 
   const title = (data.title as string) || 'LLM EXECUTION RUNNER';
   const model = (data.model as string) || 'llama3.2:1b';
   const temperature = Number(data.temperature ?? 0.2);
   const output = (data.output as string) || '';
   const metrics = (data.metrics as LLMMetrics) || {};
-  const branchCompilation = compileResult?.branch_compilations?.[id];
+  const isStreaming = Boolean(streamingNodeIds[id] || data.is_streaming);
+  const isAttributing = attributingNodeId === id;
 
-  const handleRunAttribution = () => {
-    setIsRunningAttribution(true);
-    setTimeout(() => {
-      setIsRunningAttribution(false);
-      updateNodeData(id, {
-        metrics: {
-          ...metrics,
-          ttft_ms: 108,
-          tokens_per_sec: 72.1,
-        },
-      });
-    }, 800);
-  };
+  const inferenceMode =
+    (data.inference_mode as InferenceMode | undefined) ?? metrics.inference_mode ?? null;
+  const fallbackReason =
+    (data.fallback_reason as string | null | undefined) ?? metrics.fallback_reason ?? null;
+  const branchCompilation = compileResult?.branch_compilations?.[id];
 
   return (
     <div
@@ -55,7 +64,8 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             value={model}
             onChange={(e) => updateNodeData(id, { model: e.target.value })}
             aria-label="Select LLM model"
-            className="nodrag text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-semibold focus:outline-none cursor-pointer"
+            disabled={isStreaming}
+            className="nodrag text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-semibold focus:outline-none cursor-pointer disabled:opacity-60"
           >
             {MODEL_OPTIONS.map((m) => (
               <option key={m} value={m} className="bg-slate-900 text-slate-200">
@@ -83,6 +93,46 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       </div>
 
       <div className="p-3 space-y-3">
+        {/* Inference Mode & Streaming Status Strip */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {inferenceMode === 'ollama' ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                <Radio className="w-2.5 h-2.5" />
+                OLLAMA
+              </span>
+            ) : inferenceMode === 'fallback' ? (
+              <span
+                title={fallbackReason || 'Fallback heuristic streaming active'}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold cursor-help"
+              >
+                <AlertTriangle className="w-2.5 h-2.5" />
+                FALLBACK
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-white/10">
+                READY
+              </span>
+            )}
+
+            {fallbackReason && inferenceMode === 'fallback' && (
+              <span
+                title={fallbackReason}
+                className="text-[9px] text-amber-300/80 truncate max-w-[165px]"
+              >
+                {fallbackReason}
+              </span>
+            )}
+          </div>
+
+          {isStreaming && (
+            <span className="inline-flex items-center gap-1 text-cyan-300 font-semibold shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 motion-safe:animate-pulse" />
+              Streaming
+            </span>
+          )}
+        </div>
+
         {/* Telemetry Metrics Bar */}
         <div className="grid grid-cols-3 gap-2 p-2 rounded-lg bg-slate-950/70 border border-white/5 font-mono text-center">
           <div>
@@ -90,7 +140,9 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               <Zap className="w-2.5 h-2.5 text-amber-400" /> TTFT
             </div>
             <div className="text-xs font-semibold text-slate-200">
-              {metrics.ttft_ms ? `${metrics.ttft_ms}ms` : '—'}
+              {metrics.ttft_ms !== undefined && metrics.ttft_ms !== null
+                ? `${Math.round(metrics.ttft_ms)}ms`
+                : '—'}
             </div>
           </div>
           <div>
@@ -98,7 +150,9 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               <Activity className="w-2.5 h-2.5 text-cyan-400" /> Speed
             </div>
             <div className="text-xs font-semibold text-slate-200">
-              {metrics.tokens_per_sec ? `${metrics.tokens_per_sec} t/s` : '—'}
+              {metrics.tokens_per_sec !== undefined && metrics.tokens_per_sec !== null
+                ? `${metrics.tokens_per_sec.toFixed(1)} t/s`
+                : '—'}
             </div>
           </div>
           <div>
@@ -109,40 +163,70 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           </div>
         </div>
 
-        {/* Generated Output (editable for A/B hypothesis diffing) */}
+        {/* Generated Output (streams live; editable when idle for A/B hypothesis diffing) */}
         <div>
           <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1 flex items-center justify-between">
             <span>Model Output</span>
             <span className="text-emerald-400 font-semibold">
-              {branchCompilation ? `${branchCompilation.total_context_tokens}t ctx` : 'Branch ready'}
+              {branchCompilation
+                ? `${branchCompilation.total_context_tokens}t ctx`
+                : data.total_context_tokens
+                ? `${String(data.total_context_tokens)}t ctx`
+                : 'Branch ready'}
             </span>
           </div>
           <textarea
             value={output}
+            readOnly={isStreaming}
             onChange={(e) => updateNodeData(id, { output: e.target.value })}
-            placeholder="No output yet. Compile DAG or edit candidate branch output for Diff..."
-            className="nodrag nowheel w-full min-h-[72px] p-2.5 rounded-md bg-slate-950/80 border border-purple-500/20 text-xs text-slate-200 font-sans leading-relaxed resize-none focus:outline-none focus:border-purple-400/60"
+            placeholder="Click Stream to run live inference or edit candidate output for Diff..."
+            className={`nodrag nowheel w-full min-h-[84px] p-2.5 rounded-md bg-slate-950/80 border text-xs text-slate-200 font-sans leading-relaxed resize-none focus:outline-none ${
+              isStreaming
+                ? 'border-cyan-400/50 focus:border-cyan-400'
+                : 'border-purple-500/20 focus:border-purple-400/60'
+            }`}
           />
         </div>
 
-        {/* Attribution & Fork Controls */}
-        <div className="flex items-center gap-2 pt-1 border-t border-white/5">
+        {/* Stream / Attribution / Fork Controls */}
+        <div className="flex items-center gap-1.5 pt-1 border-t border-white/5">
+          {isStreaming ? (
+            <button
+              onClick={() => stopLLMStream(id)}
+              className="nodrag flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 text-xs font-mono font-medium transition-all"
+              title="Stop Inference Stream"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              Stop
+            </button>
+          ) : (
+            <button
+              onClick={() => void runLLMStream(id)}
+              disabled={isAttributing}
+              className="nodrag flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-400/40 text-xs font-mono font-medium transition-all disabled:opacity-50"
+              title="Stream Live Inference (Ollama / Fallback)"
+            >
+              <Play className="w-3 h-3" />
+              Stream
+            </button>
+          )}
+
           <button
-            onClick={handleRunAttribution}
-            disabled={isRunningAttribution}
-            className="nodrag flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-xs font-mono font-medium transition-all shadow-md shadow-purple-950/50 disabled:opacity-50"
+            onClick={() => void runAttribution(id)}
+            disabled={isAttributing || isStreaming}
+            className="nodrag flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-xs font-mono font-medium transition-all shadow-md shadow-purple-950/50 disabled:opacity-50"
+            title="Compute Leave-One-Out Attribution & Token Heatmaps"
           >
-            <Play className={`w-3 h-3 ${isRunningAttribution ? 'animate-spin' : ''}`} />
-            {isRunningAttribution ? 'Perturbing Logprobs...' : 'Run Attribution'}
+            <Sparkles className={`w-3 h-3 ${isAttributing ? 'motion-safe:animate-spin' : ''}`} />
+            {isAttributing ? 'Ablating...' : 'Run Attribution'}
           </button>
 
           <button
             onClick={() => void forkNode(id)}
-            className="nodrag flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-md bg-slate-900 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-mono transition-colors"
+            className="nodrag flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-slate-900 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-xs font-mono transition-colors"
             title="Fork Branch & Compare in Diff Node"
           >
             <GitFork className="w-3 h-3" />
-            Fork
           </button>
         </div>
       </div>

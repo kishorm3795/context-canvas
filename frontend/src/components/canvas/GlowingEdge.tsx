@@ -21,27 +21,38 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
     targetPosition,
   });
 
-  const attributionScore = data?.attribution_score !== undefined ? Number(data.attribution_score) : null;
+  const rawScore = data?.attribution_score;
+  const attributionScore =
+    rawScore !== undefined && rawScore !== null && !Number.isNaN(Number(rawScore))
+      ? Number(rawScore)
+      : null;
+  const isMuted = Boolean(data?.muted);
+  const isSubdued = isMuted || attributionScore === 0;
   const branchTag = data?.branch as string | undefined;
 
-  // Compute stroke color and glow based on attribution score and branch divergence
-  let strokeColor = branchTag === 'b' ? '#A855F7' : '#38BDF8'; // cyan default, purple for forked B
+  let strokeColor = branchTag === 'b' ? '#A855F7' : '#38BDF8';
   let filterGlow =
     branchTag === 'b'
       ? 'drop-shadow(0 0 4px rgba(168, 85, 247, 0.55))'
       : 'drop-shadow(0 0 3px rgba(56, 189, 248, 0.4))';
   let strokeWidth = 1.8;
+  let strokeDasharray: string | undefined = undefined;
 
-  if (attributionScore !== null && !Number.isNaN(attributionScore)) {
+  if (isSubdued) {
+    strokeColor = '#475569';
+    filterGlow = 'none';
+    strokeWidth = 1.4;
+    strokeDasharray = '4 4';
+  } else if (attributionScore !== null) {
     if (attributionScore > 0.75) {
-      strokeColor = branchTag === 'b' ? '#A855F7' : '#FF3366'; // violet for B, crimson for high A
+      strokeColor = branchTag === 'b' ? '#A855F7' : '#FF3366';
       filterGlow =
         branchTag === 'b'
           ? 'drop-shadow(0 0 8px rgba(168, 85, 247, 0.8))'
           : 'drop-shadow(0 0 8px rgba(255, 51, 102, 0.8))';
       strokeWidth = 2.5;
     } else if (attributionScore > 0.4) {
-      strokeColor = '#FFB800'; // amber medium attribution
+      strokeColor = '#FFB800';
       filterGlow = 'drop-shadow(0 0 6px rgba(255, 184, 0, 0.6))';
       strokeWidth = 2.2;
     }
@@ -49,16 +60,18 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
 
   return (
     <>
-      {/* Outer blurred glow path */}
-      <path
-        id={`${id}-glow`}
-        d={edgePath}
-        fill="none"
-        stroke={strokeColor}
-        strokeWidth={strokeWidth * 3}
-        strokeOpacity={0.25}
-        style={{ filter: 'blur(3px)' }}
-      />
+      {/* Outer blurred glow path (suppressed for muted or 0-attribution edges) */}
+      {!isSubdued && (
+        <path
+          id={`${id}-glow`}
+          d={edgePath}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth={strokeWidth * 3}
+          strokeOpacity={0.25}
+          style={{ filter: 'blur(3px)' }}
+        />
+      )}
 
       {/* Main vector edge path */}
       <path
@@ -68,6 +81,8 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
         fill="none"
         stroke={strokeColor}
         strokeWidth={strokeWidth}
+        strokeDasharray={strokeDasharray}
+        strokeOpacity={isSubdued ? 0.65 : 1}
         style={{
           ...style,
           filter: filterGlow,
@@ -77,9 +92,9 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
       {/* Attribution score badge overlay */}
       {attributionScore !== null && (
         <foreignObject
-          width={40}
+          width={44}
           height={20}
-          x={(sourceX + targetX) / 2 - 20}
+          x={(sourceX + targetX) / 2 - 22}
           y={(sourceY + targetY) / 2 - 10}
           className="overflow-visible pointer-events-none"
         >
@@ -88,8 +103,8 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
               className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border shadow-sm backdrop-blur-md"
               style={{
                 backgroundColor: 'rgba(8, 9, 13, 0.85)',
-                borderColor: strokeColor,
-                color: strokeColor,
+                borderColor: isSubdued ? '#475569' : strokeColor,
+                color: isSubdued ? '#94A3B8' : strokeColor,
               }}
             >
               {(attributionScore * 100).toFixed(0)}%

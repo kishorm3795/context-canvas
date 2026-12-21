@@ -8,6 +8,9 @@ import {
   Save,
   GitBranch,
   Check,
+  Radio,
+  AlertTriangle,
+  Cpu,
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 
@@ -25,8 +28,12 @@ export const HeaderBar: React.FC = () => {
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
   const setLedgerOpen = useGraphStore((s) => s.setLedgerOpen);
   const saveSnapshot = useGraphStore((s) => s.saveSnapshot);
+  const activeInferenceMode = useGraphStore((s) => s.activeInferenceMode);
+  const lastFallbackReason = useGraphStore((s) => s.lastFallbackReason);
+  const streamingNodeIds = useGraphStore((s) => s.streamingNodeIds);
 
   const [justSaved, setJustSaved] = useState(false);
+  const isAnyStreaming = Object.values(streamingNodeIds).some(Boolean);
 
   const usagePercent = Math.min(100, Math.round((totalTokens / maxLimit) * 100));
 
@@ -90,6 +97,41 @@ export const HeaderBar: React.FC = () => {
             />
           )}
         </div>
+
+        {/* Compact Inference Mode Pill */}
+        {activeInferenceMode === 'ollama' ? (
+          <div
+            title="Live Ollama streaming & attribution active"
+            className="hidden xl:inline-flex items-center gap-1.5 text-[10px] font-mono px-2 py-1 rounded border bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+          >
+            <Radio
+              className={`w-3 h-3 text-emerald-400 ${
+                isAnyStreaming ? 'motion-safe:animate-pulse' : ''
+              }`}
+            />
+            <span className="font-semibold">Ollama Live</span>
+          </div>
+        ) : activeInferenceMode === 'fallback' ? (
+          <div
+            title={lastFallbackReason || 'Ollama unreachable — deterministic fallback mode active'}
+            className="hidden xl:inline-flex items-center gap-1.5 text-[10px] font-mono px-2 py-1 rounded border bg-amber-500/15 text-amber-300 border-amber-500/30 cursor-help"
+          >
+            <AlertTriangle
+              className={`w-3 h-3 text-amber-400 ${
+                isAnyStreaming ? 'motion-safe:animate-pulse' : ''
+              }`}
+            />
+            <span className="font-semibold">Fallback Mock</span>
+          </div>
+        ) : (
+          <div
+            title="Inference engine ready (Ollama with automatic fallback)"
+            className="hidden xl:inline-flex items-center gap-1.5 text-[10px] font-mono px-2 py-1 rounded border bg-slate-900/70 text-slate-400 border-white/10"
+          >
+            <Cpu className="w-3 h-3 text-cyan-400" />
+            <span>Inference Ready</span>
+          </div>
+        )}
       </div>
 
       {/* Center Token Budget Progress Bar */}
