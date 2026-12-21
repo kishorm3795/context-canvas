@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
+
+
+InferenceMode = Literal["ollama", "fallback"]
 
 
 class NodeType(str, Enum):
@@ -24,11 +27,21 @@ class TokenHighlight(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
 
 
+class TokenAttentionItem(BaseModel):
+    token: str
+    score: float = Field(ge=0.0, le=1.0)
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
 class SystemNodeData(BaseModel):
     title: str = "System Persona"
     content: str
     token_count: int = 0
     pinned: bool = True
+    attribution_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    token_highlights: List[TokenHighlight] = Field(default_factory=list)
+    token_attention: List[TokenAttentionItem] = Field(default_factory=list)
 
 
 class ContextChunkData(BaseModel):
@@ -39,6 +52,7 @@ class ContextChunkData(BaseModel):
     weight: float = Field(default=1.0, ge=0.0, le=1.0)
     attribution_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     token_highlights: List[TokenHighlight] = Field(default_factory=list)
+    token_attention: List[TokenAttentionItem] = Field(default_factory=list)
 
 
 class MemoryStateData(BaseModel):
@@ -46,18 +60,27 @@ class MemoryStateData(BaseModel):
     content: str
     token_count: int = 0
     muted: bool = False
+    attribution_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    token_highlights: List[TokenHighlight] = Field(default_factory=list)
+    token_attention: List[TokenAttentionItem] = Field(default_factory=list)
 
 
 class PromptQueryData(BaseModel):
     title: str = "User Instruction"
     content: str
     token_count: int = 0
+    attribution_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    token_highlights: List[TokenHighlight] = Field(default_factory=list)
+    token_attention: List[TokenAttentionItem] = Field(default_factory=list)
 
 
 class LLMMetrics(BaseModel):
     ttft_ms: Optional[float] = None
     tokens_per_sec: Optional[float] = None
     total_time_ms: Optional[float] = None
+    completion_tokens: Optional[int] = None
+    inference_mode: Optional[InferenceMode] = None
+    fallback_reason: Optional[str] = None
 
 
 class LLMRunnerData(BaseModel):
@@ -68,6 +91,9 @@ class LLMRunnerData(BaseModel):
     max_context_limit: int = 8192
     output: Optional[str] = None
     metrics: LLMMetrics = Field(default_factory=LLMMetrics)
+    is_streaming: bool = False
+    inference_mode: Optional[InferenceMode] = None
+    fallback_reason: Optional[str] = None
 
 
 class DiffHunk(BaseModel):
@@ -249,3 +275,51 @@ class SnapshotDiffResponse(BaseModel):
     edges_added: int = 0
     edges_removed: int = 0
     prompt_diff: DiffResponse
+
+
+class InferenceStreamRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    target_id: Optional[str] = None
+    nodes: List[CanvasNode] = Field(default_factory=list)
+    edges: List[CanvasEdge] = Field(default_factory=list)
+    max_context_limit: int = 8192
+    prompt: Optional[str] = None
+    model: Optional[str] = None
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class AttributionRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    target_id: Optional[str] = None
+    nodes: List[CanvasNode]
+    edges: List[CanvasEdge]
+    max_context_limit: int = 8192
+    baseline_output: Optional[str] = None
+    model: Optional[str] = None
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class NodeAttributionDetail(BaseModel):
+    node_id: str
+    node_type: str
+    title: str
+    muted: bool
+    attribution_score: float = Field(ge=0.0, le=1.0)
+    raw_delta: float = Field(ge=0.0, le=1.0)
+    ablation_similarity: float = Field(ge=0.0, le=1.0)
+    token_count: int = 0
+    token_attention: List[TokenAttentionItem] = Field(default_factory=list)
+    token_highlights: List[TokenHighlight] = Field(default_factory=list)
+
+
+class AttributionResponse(BaseModel):
+    target_id: str
+    model: str
+    inference_mode: InferenceMode
+    fallback_reason: Optional[str] = None
+    baseline_output: str
+    node_attributions: Dict[str, NodeAttributionDetail] = Field(default_factory=dict)
+    edge_attributions: Dict[str, float] = Field(default_factory=dict)
+    metrics: LLMMetrics = Field(default_factory=LLMMetrics)
