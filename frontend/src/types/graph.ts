@@ -323,3 +323,47 @@ export interface AttributionRequest {
   temperature?: number | null;
   top_p?: number | null;
 }
+
+export interface BranchSummary {
+  branch_name: string;
+  head_snapshot_id: string;
+  root_snapshot_id: string;
+  snapshot_count: number;
+  latest_timestamp: string;
+  head_tokens: number;
+  is_active: boolean;
+}
+
+export interface TimelineEntry {
+  index: number;
+  snapshot_id: string;
+  parent_id?: string | null;
+  branch_name: string;
+  label: string;
+  commit_message: string;
+  timestamp: string;
+  total_tokens: number;
+  token_delta_from_parent: number;
+  node_count: number;
+  edge_count: number;
+  depth: number;
+  lane: number;
+  is_branch_head: boolean;
+  is_fork_point: boolean;
+  children_ids: string[];
+}
+
+export interface SnapshotTimelineResponse {
+  workspace_id: string;
+  active_branch: string;
+  branches: BranchSummary[];
+  timeline: TimelineEntry[];
+}
+
+export interface BranchDeleteResponse {
+  deleted: boolean;
+  workspace_id: string;
+  branch_name: string;
+  deleted_count: number;
+  active_branch: string;
+}
