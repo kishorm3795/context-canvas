@@ -22,6 +22,9 @@ from app.ledger import SQLiteLedger
 from app.schemas import (
     AttributionRequest,
     AttributionResponse,
+    BranchCheckoutRequest,
+    BranchDeleteResponse,
+    BranchRenameRequest,
     CanvasEdge,
     CanvasNode,
     CompileRequest,
@@ -36,6 +39,7 @@ from app.schemas import (
     SnapshotDiffResponse,
     SnapshotForkRequest,
     SnapshotListResponse,
+    SnapshotTimelineResponse,
 )
 
 
@@ -191,7 +195,7 @@ async def get_ollama_client(request: Request) -> httpx.AsyncClient:
 app = FastAPI(
     title="Loom / ContextGraph Engine",
     description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -211,7 +215,7 @@ async def health_check() -> Dict[str, Any]:
         "status": "healthy",
         "service": "loom-context-engine",
         "timestamp": time.time(),
-        "version": "0.3.0",
+        "version": "0.4.0",
         "features": [
             "dag_compiler",
             "diff_fork",
@@ -219,6 +223,8 @@ async def health_check() -> Dict[str, Any]:
             "ollama_streaming",
             "leave_one_out_attribution",
             "attention_heatmaps",
+            "time_travel_scrubber",
+            "branch_lineage",
         ],
     }
 
@@ -281,6 +287,16 @@ async def create_snapshot(
     ledger: SQLiteLedger = Depends(get_ledger),
 ) -> GraphSnapshot:
     return await ledger.save_snapshot(request)
+
+
+@app.get("/api/snapshots/timeline", response_model=SnapshotTimelineResponse)
+async def get_snapshot_timeline(
+    workspace_id: str = Query(default="ws_01"),
+    branch_name: Optional[str] = Query(default=None),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> SnapshotTimelineResponse:
+    """Returns chronological snapshot lineage with branch lanes, fork points, and token deltas."""
+    return await ledger.get_timeline(workspace_id=workspace_id, branch_name=branch_name)
 
 
 @app.post("/api/snapshots/diff", response_model=SnapshotDiffResponse)
@@ -355,6 +371,62 @@ async def delete_snapshot(
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Snapshot '{snapshot_id}' not found")
     return {"deleted": True, "snapshot_id": snapshot_id}
+
+
+@app.post("/api/branches/checkout", response_model=GraphSnapshot)
+async def checkout_branch(
+    request: BranchCheckoutRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> GraphSnapshot:
+    try:
+        head = await ledger.checkout_branch(
+            workspace_id=request.workspace_id,
+            branch_name=request.branch_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if head is None:
+        raise HTTPException(status_code=404, detail=f"Branch '{request.branch_name}' not found")
+    return head
+
+
+@app.post("/api/branches/rename")
+async def rename_branch(
+    request: BranchRenameRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> Dict[str, Any]:
+    try:
+        new_name, updated_count = await ledger.rename_branch(
+            workspace_id=request.workspace_id,
+            old_name=request.old_name,
+            new_name=request.new_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {
+        "workspace_id": request.workspace_id,
+        "old_name": request.old_name.strip(),
+        "new_name": new_name,
+        "updated_count": updated_count,
+    }
+
+
+@app.delete("/api/branches", response_model=BranchDeleteResponse)
+async def delete_branch(
+    workspace_id: str = Query(default="ws_01"),
+    branch_name: str = Query(...),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> BranchDeleteResponse:
+    try:
+        return await ledger.delete_branch(workspace_id=workspace_id, branch_name=branch_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 def _resolve_target_runner(
