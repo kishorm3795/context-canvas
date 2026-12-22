@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from app.graph_compiler import DAGCompiler
 from app.schemas import (
+    BranchSummary,
     CanvasEdge,
     CanvasNode,
     GraphSnapshot,
@@ -18,6 +19,8 @@ from app.schemas import (
     SnapshotForkRequest,
     SnapshotListResponse,
     SnapshotSummary,
+    SnapshotTimelineResponse,
+    TimelineEntry,
 )
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "loom_ledger.db"
@@ -317,3 +320,166 @@ class SQLiteLedger:
 
     async def delete_snapshot(self, snapshot_id: str) -> bool:
         return await asyncio.to_thread(self._delete_snapshot_sync, snapshot_id)
+
+    def _get_active_branch_sync(self, conn: sqlite3.Connection, workspace_id: str) -> str:
+        ws_row = conn.execute(
+            "SELECT active_branch FROM workspaces WHERE workspace_id = ?",
+            (workspace_id,),
+        ).fetchone()
+        if ws_row and ws_row["active_branch"]:
+            return str(ws_row["active_branch"])
+        return "main"
+
+    def _get_timeline_sync(
+        self, workspace_id: str, branch_name: Optional[str] = None
+    ) -> SnapshotTimelineResponse:
+        with self._connect() as conn:
+            active_branch = self._get_active_branch_sync(conn, workspace_id)
+            rows = conn.execute(
+                """
+                SELECT snapshot_id, workspace_id, parent_id, branch_name, label,
+                       commit_message, timestamp, total_tokens, node_count, edge_count
+                FROM snapshots
+                WHERE workspace_id = ?
+                ORDER BY timestamp ASC, rowid ASC
+                """,
+                (workspace_id,),
+            ).fetchall()
+
+        if not rows:
+            return SnapshotTimelineResponse(
+                workspace_id=workspace_id,
+                active_branch=active_branch,
+                branches=[],
+                timeline=[],
+            )
+
+        by_id: Dict[str, sqlite3.Row] = {r["snapshot_id"]: r for r in rows}
+        children_map: Dict[str, List[str]] = {r["snapshot_id"]: [] for r in rows}
+        for r in rows:
+            parent_id = r["parent_id"]
+            if parent_id and parent_id in children_map:
+                children_map[parent_id].append(r["snapshot_id"])
+
+        # Deterministic lane assignment: 'main' is always lane 0 when present
+        lane_map: Dict[str, int] = {}
+        if any(r["branch_name"] == "main" for r in rows):
+            lane_map["main"] = 0
+        next_lane = 1 if "main" in lane_map else 0
+        for r in rows:
+            b = str(r["branch_name"])
+            if b not in lane_map:
+                lane_map[b] = next_lane
+                next_lane += 1
+
+        # Cycle-safe DAG depth calculation
+        depth_memo: Dict[str, int] = {}
+
+        def resolve_depth(snap_id: str) -> int:
+            if snap_id in depth_memo:
+                return depth_memo[snap_id]
+            visited = set()
+            chain: List[str] = []
+            current: Optional[str] = snap_id
+            base_depth = 0
+            while current and current in by_id:
+                if current in depth_memo:
+                    base_depth = depth_memo[current] + 1
+                    break
+                if current in visited:
+                    base_depth = 0
+                    break
+                visited.add(current)
+                chain.append(current)
+                parent_id = by_id[current]["parent_id"]
+                if not parent_id or parent_id not in by_id:
+                    base_depth = 0
+                    break
+                current = str(parent_id)
+            for idx, cid in enumerate(reversed(chain)):
+                depth_memo[cid] = base_depth + idx
+            return depth_memo[snap_id]
+
+        # Track per-branch aggregates in chronological order
+        branch_order: List[str] = []
+        branch_rows_map: Dict[str, List[sqlite3.Row]] = {}
+        for r in rows:
+            b = str(r["branch_name"])
+            if b not in branch_rows_map:
+                branch_order.append(b)
+                branch_rows_map[b] = []
+            branch_rows_map[b].append(r)
+
+        branch_heads: Dict[str, str] = {
+            b: str(b_rows[-1]["snapshot_id"]) for b, b_rows in branch_rows_map.items()
+        }
+
+        if active_branch not in branch_rows_map:
+            active_branch = "main" if "main" in branch_rows_map else branch_order[0]
+
+        branches = [
+            BranchSummary(
+                branch_name=b,
+                head_snapshot_id=str(branch_rows_map[b][-1]["snapshot_id"]),
+                root_snapshot_id=str(branch_rows_map[b][0]["snapshot_id"]),
+                snapshot_count=len(branch_rows_map[b]),
+                latest_timestamp=str(branch_rows_map[b][-1]["timestamp"]),
+                head_tokens=int(branch_rows_map[b][-1]["total_tokens"]),
+                is_active=(b == active_branch),
+            )
+            for b in sorted(branch_order, key=lambda name: (0 if name == "main" else 1, lane_map[name]))
+        ]
+
+        selected_rows = (
+            [r for r in rows if r["branch_name"] == branch_name]
+            if branch_name
+            else list(rows)
+        )
+
+        timeline: List[TimelineEntry] = []
+        for idx, r in enumerate(selected_rows):
+            sid = str(r["snapshot_id"])
+            parent_id = r["parent_id"]
+            b = str(r["branch_name"])
+            total_tokens = int(r["total_tokens"])
+            if parent_id and parent_id in by_id:
+                token_delta = total_tokens - int(by_id[parent_id]["total_tokens"])
+            else:
+                token_delta = 0
+
+            children = children_map.get(sid, [])
+            is_fork_point = len(children) >= 2 or any(
+                str(by_id[cid]["branch_name"]) != b for cid in children
+            )
+            timeline.append(
+                TimelineEntry(
+                    index=idx,
+                    snapshot_id=sid,
+                    parent_id=str(parent_id) if parent_id else None,
+                    branch_name=b,
+                    label=str(r["label"] or ""),
+                    commit_message=str(r["commit_message"] or ""),
+                    timestamp=str(r["timestamp"]),
+                    total_tokens=total_tokens,
+                    token_delta_from_parent=token_delta,
+                    node_count=int(r["node_count"]),
+                    edge_count=int(r["edge_count"]),
+                    depth=resolve_depth(sid),
+                    lane=lane_map[b],
+                    is_branch_head=(branch_heads.get(b) == sid),
+                    is_fork_point=is_fork_point,
+                    children_ids=children,
+                )
+            )
+
+        return SnapshotTimelineResponse(
+            workspace_id=workspace_id,
+            active_branch=active_branch,
+            branches=branches,
+            timeline=timeline,
+        )
+
+    async def get_timeline(
+        self, workspace_id: str = "ws_01", branch_name: Optional[str] = None
+    ) -> SnapshotTimelineResponse:
+        return await asyncio.to_thread(self._get_timeline_sync, workspace_id, branch_name)
