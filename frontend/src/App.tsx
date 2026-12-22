@@ -19,6 +19,7 @@ import { LLMNode } from './components/canvas/LLMNode';
 import { DiffForkNode } from './components/canvas/DiffForkNode';
 import { GlowingEdge } from './components/canvas/GlowingEdge';
 import { HeaderBar } from './components/hud/HeaderBar';
+import { TimeTravelBar } from './components/hud/TimeTravelBar';
 import { CanvasToolbar } from './components/hud/CanvasToolbar';
 import { LedgerDrawer } from './components/hud/LedgerDrawer';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
@@ -31,10 +32,13 @@ export const App: React.FC = () => {
   const onConnect = useGraphStore((s) => s.onConnect);
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
   const fetchSnapshots = useGraphStore((s) => s.fetchSnapshots);
+  const fetchTimeline = useGraphStore((s) => s.fetchTimeline);
+  const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
 
   useEffect(() => {
     void fetchSnapshots();
-  }, [fetchSnapshots]);
+    void fetchTimeline();
+  }, [fetchSnapshots, fetchTimeline]);
 
   const nodeTypes: NodeTypes = useMemo(
     () => ({
@@ -100,6 +104,14 @@ export const App: React.FC = () => {
           />
         </ReactFlow>
 
+        {isTimeTraveling && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 ring-2 ring-inset ring-amber-400/40"
+          />
+        )}
+
+        <TimeTravelBar />
         <CanvasToolbar />
         <LedgerDrawer />
         <InspectorDrawer />

@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Gauge,
   Database,
+  History,
   Save,
   GitBranch,
   Check,
@@ -27,6 +28,9 @@ export const HeaderBar: React.FC = () => {
   const snapshots = useGraphStore((s) => s.snapshots);
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
   const setLedgerOpen = useGraphStore((s) => s.setLedgerOpen);
+  const isTimelineOpen = useGraphStore((s) => s.isTimelineOpen);
+  const setTimelineOpen = useGraphStore((s) => s.setTimelineOpen);
+  const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
   const saveSnapshot = useGraphStore((s) => s.saveSnapshot);
   const activeInferenceMode = useGraphStore((s) => s.activeInferenceMode);
   const lastFallbackReason = useGraphStore((s) => s.lastFallbackReason);
@@ -70,7 +74,7 @@ export const HeaderBar: React.FC = () => {
                 LOOM
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                ContextGraph v0.2
+                ContextGraph v0.4
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-sans hidden sm:block">
@@ -90,7 +94,12 @@ export const HeaderBar: React.FC = () => {
               <span className="text-slate-300">{activeSnapshotId}</span>
             </>
           )}
-          {isDirty && (
+          {isTimeTraveling && (
+            <span className="text-[9px] font-mono font-semibold uppercase px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/35">
+              Preview
+            </span>
+          )}
+          {isDirty && !isTimeTraveling && (
             <span
               title="Uncommitted canvas changes"
               className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"
@@ -158,7 +167,11 @@ export const HeaderBar: React.FC = () => {
       <div className="flex items-center gap-2">
         <button
           onClick={() => void handleQuickSave()}
-          title="Commit Snapshot to SQLite Ledger"
+          title={
+            isTimeTraveling
+              ? 'Save Snapshot Branched from Preview'
+              : 'Commit Snapshot to SQLite Ledger'
+          }
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10 text-xs font-mono transition-colors"
         >
           {justSaved ? (
@@ -167,6 +180,26 @@ export const HeaderBar: React.FC = () => {
             <Save className="w-3.5 h-3.5 text-cyan-400" />
           )}
           <span className="hidden md:inline">{justSaved ? 'Saved' : 'Snapshot'}</span>
+        </button>
+
+        <button
+          onClick={() => setTimelineOpen(!isTimelineOpen)}
+          title="Toggle Time-Travel Scrubber"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+            isTimeTraveling
+              ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+              : isTimelineOpen
+              ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40'
+              : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-white/10'
+          }`}
+        >
+          <History
+            className={`w-3.5 h-3.5 ${isTimeTraveling ? 'text-amber-300' : 'text-cyan-400'}`}
+          />
+          <span className="hidden md:inline">Timeline</span>
+          {isTimeTraveling && (
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 motion-safe:animate-pulse" />
+          )}
         </button>
 
         <button

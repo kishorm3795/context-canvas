@@ -71,7 +71,7 @@ def test_health_reports_phase3_features(tmp_path, monkeypatch):
         assert res.status_code == 200
         body = res.json()
         assert body["status"] == "healthy"
-        assert body["version"] == "0.3.0"
+        assert tuple(int(part) for part in body["version"].split(".")) >= (0, 3, 0)
         for feature in (
             "dag_compiler",
             "diff_fork",

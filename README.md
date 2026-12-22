@@ -68,6 +68,21 @@ Loom splits into:
   - `MemoryNode`: Dedicated node component for `memory_state` checkpoints with mute toggle and branch forking.
   - `CanvasToolbar` & `LedgerDrawer`: Floating node creation palette and slide-over SQLite history/branch manager with one-click snapshot restore, branch fork, and live canvas diffing.
 
+## 2.2 Implemented Phase 3 (Live Ollama Streaming & Leave-One-Out Attribution)
+
+- **SSE Streaming & Fallback (`backend/app/inference.py`):** Streams tokens via `POST /api/inference/stream` from local Ollama with automatic deterministic fallback when Ollama is unreachable or fails mid-stream.
+- **Attribution & Attention Heatmaps (`backend/app/attribution.py`, `frontend/src/components/canvas/TokenHeatmap.tsx`):** Leave-one-out ablation across active upstream inputs via `POST /api/attribution`, updating `GlowingEdge` scores, upstream inline heatmaps, and the Inspector's Attribution & Heatmap tab.
+
+## 2.3 Implemented Phase 4 (Time-Travel Scrubber & Branch Lineage)
+
+- **Chronological Timeline & Branch APIs (`backend/app/ledger.py`, `backend/app/main.py`):**
+  - `GET /api/snapshots/timeline` returns oldest-to-newest snapshot entries with cycle-safe DAG depth, deterministic branch lane assignments, fork points, branch heads, and token deltas from parent.
+  - `POST /api/branches/checkout`, `POST /api/branches/rename`, and `DELETE /api/branches` provide full workspace branch switching and safe management (protecting `main`).
+- **Time-Travel Scrubber Dock (`frontend/src/components/hud/TimeTravelBar.tsx`, `frontend/src/utils/timelineMath.ts`):**
+  - Floating top-center scrubber with SVG branch lineage lanes, smooth Bézier cross-branch edges, mini token-budget sparkline, playback controls (`1x`/`2x`), keyboard navigation (`←`/`→`/`Space`/`Esc`), and cached zero-latency scrubbing.
+  - Non-destructive preview mode stashes uncommitted live canvas edits so users can inspect history, diff any snapshot against the live buffer, fork a new branch from any historical point, restore a snapshot permanently, or return cleanly to live edits.
+- **Branch Manager in `LedgerDrawer`:** Adds branch checkout/rename/delete controls and per-snapshot scrub shortcuts.
+
 ---
 
 ## 3. Getting Started
