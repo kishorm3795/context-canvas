@@ -12,6 +12,8 @@ import {
 } from '@xyflow/react';
 import type {
   AttributionResponse,
+  BranchDeleteResponse,
+  BranchSummary,
   CompileResult,
   DiffResponse,
   GraphSnapshot,
@@ -20,6 +22,8 @@ import type {
   NodeTypeString,
   SnapshotDiffResponse,
   SnapshotSummary,
+  SnapshotTimelineResponse,
+  TimelineEntry,
 } from '../types/graph';
 import {
   computeLocalDiff,
@@ -27,14 +31,81 @@ import {
   resolveDiffInputs,
 } from '../utils/contextMath';
 import { streamInference } from '../utils/streamClient';
+import {
+  buildLocalTimelineFallback,
+  clampScrubIndex,
+} from '../utils/timelineMath';
 
 const streamControllers = new Map<string, AbortController>();
+const snapshotPayloadCache = new Map<string, GraphSnapshot>();
+let latestScrubSeq = 0;
 
 function abortAllStreams(): void {
   for (const controller of streamControllers.values()) {
     controller.abort();
   }
   streamControllers.clear();
+}
+
+export interface LiveWorkingBuffer {
+  nodes: Node[];
+  edges: Edge[];
+  totalTokens: number;
+  activeBranch: string;
+  activeSnapshotId: string | null;
+  isDirty: boolean;
+  compileResult: CompileResult | null;
+  lastAttributionResult: AttributionResponse | null;
+  activeInferenceMode: InferenceMode | null;
+  lastFallbackReason: string | null;
+}
+
+function hydrateSnapshotPayload(snap: GraphSnapshot): {
+  nodes: Node[];
+  edges: Edge[];
+  inferenceMode: InferenceMode | null;
+  fallbackReason: string | null;
+} {
+  let inferenceMode: InferenceMode | null = null;
+  let fallbackReason: string | null = null;
+
+  const nodes: Node[] = snap.nodes.map((n) => {
+    if (n.type === 'llm_runner') {
+      const mode = n.data?.inference_mode;
+      if (mode === 'ollama' || mode === 'fallback') {
+        inferenceMode = mode;
+        fallbackReason =
+          typeof n.data?.fallback_reason === 'string' ? n.data.fallback_reason : null;
+      }
+      return {
+        id: n.id,
+        type: n.type,
+        position: n.position,
+        data: { ...n.data, is_streaming: false },
+      };
+    }
+    return {
+      id: n.id,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    };
+  });
+
+  const edges: Edge[] = snap.edges.map((e) => ({
+    id: e.id,
+    source: e.source,
+    target: e.target,
+    sourceHandle: e.sourceHandle ?? undefined,
+    targetHandle: e.targetHandle ?? undefined,
+    type: e.type || 'glowing',
+    data: e.data ?? {
+      weight: e.weight ?? 1.0,
+      attribution_score: e.attribution_score ?? undefined,
+    },
+  }));
+
+  return { nodes, edges, inferenceMode, fallbackReason };
 }
 
 export interface GraphState {
@@ -94,6 +165,33 @@ export interface GraphState {
   runLLMStream: (nodeId: string) => Promise<void>;
   stopLLMStream: (nodeId: string) => void;
   runAttribution: (nodeId: string) => Promise<void>;
+
+  // Phase 4: Time-Travel Scrubber & Branch Lineage State & Actions
+  isTimelineOpen: boolean;
+  timelineEntries: TimelineEntry[];
+  branchSummaries: BranchSummary[];
+  timelineBranchFilter: string | null;
+  isTimelineLoading: boolean;
+  isTimeTraveling: boolean;
+  timeTravelIndex: number;
+  timeTravelSnapshotId: string | null;
+  isPlayingTimeline: boolean;
+  playbackSpeed: 1 | 2;
+  liveWorkingBuffer: LiveWorkingBuffer | null;
+  setTimelineOpen: (open: boolean) => void;
+  fetchTimeline: (branchFilter?: string | null) => Promise<void>;
+  setTimelineBranchFilter: (branch: string | null) => Promise<void>;
+  scrubToIndex: (index: number) => Promise<void>;
+  scrubToSnapshot: (snapshotId: string) => Promise<void>;
+  stepTimeline: (delta: number) => Promise<void>;
+  setPlayingTimeline: (playing: boolean) => void;
+  setPlaybackSpeed: (speed: 1 | 2) => void;
+  returnToLive: () => void;
+  applyTimeTravelSnapshot: () => void;
+  diffTimeTravelAgainstLive: () => Promise<void>;
+  checkoutBranch: (branchName: string) => Promise<void>;
+  renameBranch: (oldName: string, newName: string) => Promise<boolean>;
+  deleteBranch: (branchName: string) => Promise<boolean>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -324,6 +422,18 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   activeInferenceMode: null,
   lastFallbackReason: null,
 
+  isTimelineOpen: false,
+  timelineEntries: [],
+  branchSummaries: [],
+  timelineBranchFilter: null,
+  isTimelineLoading: false,
+  isTimeTraveling: false,
+  timeTravelIndex: -1,
+  timeTravelSnapshotId: null,
+  isPlayingTimeline: false,
+  playbackSpeed: 1,
+  liveWorkingBuffer: null,
+
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
       (c) => c.type === 'remove' || c.type === 'add' || (c.type === 'position' && c.dragging === false)
@@ -506,6 +616,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   resetGraph: () => {
     abortAllStreams();
+    snapshotPayloadCache.clear();
+    latestScrubSeq += 1;
     set({
       nodes: INITIAL_NODES,
       edges: INITIAL_EDGES,
@@ -521,6 +633,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       lastAttributionResult: null,
       activeInferenceMode: null,
       lastFallbackReason: null,
+      isTimeTraveling: false,
+      timeTravelIndex: -1,
+      timeTravelSnapshotId: null,
+      isPlayingTimeline: false,
+      liveWorkingBuffer: null,
     });
   },
 
@@ -783,6 +900,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ isLedgerOpen: open });
     if (open) {
       void get().fetchSnapshots();
+      void get().fetchTimeline(get().timelineBranchFilter);
     }
   },
 
@@ -812,7 +930,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   saveSnapshot: async (commitMessage = '', label = '') => {
-    const { workspaceId, activeSnapshotId, activeBranch, nodes, edges } = get();
+    const {
+      workspaceId,
+      activeSnapshotId,
+      activeBranch,
+      nodes,
+      edges,
+      isTimeTraveling,
+      timeTravelSnapshotId,
+      timelineBranchFilter,
+    } = get();
     set({ isLedgerLoading: true, ledgerError: null });
     try {
       const res = await fetch('/api/snapshots', {
@@ -820,7 +947,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspace_id: workspaceId,
-          parent_id: activeSnapshotId,
+          parent_id: isTimeTraveling ? timeTravelSnapshotId : activeSnapshotId,
           branch_name: activeBranch,
           label: label || `${activeBranch} checkpoint`,
           commit_message: commitMessage || `Snapshot on ${activeBranch}`,
@@ -830,12 +957,18 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const saved = (await res.json()) as GraphSnapshot;
+      snapshotPayloadCache.set(saved.snapshot_id, saved);
       set({
         activeSnapshotId: saved.snapshot_id,
         isDirty: false,
         isLedgerLoading: false,
+        isTimeTraveling: false,
+        timeTravelSnapshotId: null,
+        isPlayingTimeline: false,
+        liveWorkingBuffer: null,
       });
       await get().fetchSnapshots();
+      await get().fetchTimeline(timelineBranchFilter);
       return saved;
     } catch (err) {
       set({
@@ -848,6 +981,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   loadSnapshot: async (snapshotId) => {
     abortAllStreams();
+    latestScrubSeq += 1;
     set({
       isLedgerLoading: true,
       ledgerError: null,
@@ -856,42 +990,32 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       lastAttributionResult: null,
       activeInferenceMode: null,
       lastFallbackReason: null,
+      isTimeTraveling: false,
+      timeTravelSnapshotId: null,
+      isPlayingTimeline: false,
+      liveWorkingBuffer: null,
     });
     try {
       const res = await fetch(`/api/snapshots/${encodeURIComponent(snapshotId)}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const snap = (await res.json()) as GraphSnapshot;
-
-      const hydratedNodes: Node[] = snap.nodes.map((n) => ({
-        id: n.id,
-        type: n.type,
-        position: n.position,
-        data:
-          n.type === 'llm_runner'
-            ? { ...n.data, is_streaming: false }
-            : n.data,
-      }));
-      const hydratedEdges: Edge[] = snap.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        sourceHandle: e.sourceHandle ?? undefined,
-        targetHandle: e.targetHandle ?? undefined,
-        type: e.type || 'glowing',
-        data: e.data ?? {
-          weight: e.weight ?? 1.0,
-          attribution_score: e.attribution_score ?? undefined,
-        },
-      }));
+      snapshotPayloadCache.set(snap.snapshot_id, snap);
+      const hydrated = hydrateSnapshotPayload(snap);
+      const matchIdx = get().timelineEntries.findIndex(
+        (e) => e.snapshot_id === snap.snapshot_id
+      );
 
       set({
-        nodes: hydratedNodes,
-        edges: hydratedEdges,
+        nodes: hydrated.nodes,
+        edges: hydrated.edges,
         selectedNodeId: null,
         compileResult: null,
-        totalTokens: calculateTokens(hydratedNodes),
+        totalTokens: calculateTokens(hydrated.nodes),
         activeBranch: snap.branch_name || 'main',
         activeSnapshotId: snap.snapshot_id,
+        timeTravelIndex: matchIdx,
+        activeInferenceMode: hydrated.inferenceMode,
+        lastFallbackReason: hydrated.fallbackReason,
         isDirty: false,
         isLedgerLoading: false,
       });
@@ -917,14 +1041,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const forked = (await res.json()) as GraphSnapshot;
+      snapshotPayloadCache.set(forked.snapshot_id, forked);
       set({
         activeBranch: forked.branch_name || branchName,
         activeSnapshotId: forked.snapshot_id,
         isDirty: false,
         isLedgerLoading: false,
+        isTimeTraveling: false,
+        timeTravelSnapshotId: null,
+        isPlayingTimeline: false,
+        liveWorkingBuffer: null,
       });
       await get().loadSnapshot(forked.snapshot_id);
       await get().fetchSnapshots();
+      await get().fetchTimeline(null);
     } catch (err) {
       set({
         isLedgerLoading: false,
@@ -940,10 +1070,15 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         method: 'DELETE',
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      snapshotPayloadCache.delete(snapshotId);
       if (get().activeSnapshotId === snapshotId) {
         set({ activeSnapshotId: null });
       }
+      if (get().timeTravelSnapshotId === snapshotId) {
+        get().returnToLive();
+      }
       await get().fetchSnapshots();
+      await get().fetchTimeline(get().timelineBranchFilter);
     } catch (err) {
       set({
         isLedgerLoading: false,
@@ -1325,6 +1460,412 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       set((state) => ({
         attributingNodeId: state.attributingNodeId === nodeId ? null : state.attributingNodeId,
       }));
+    }
+  },
+
+  setTimelineOpen: (open) => {
+    set({ isTimelineOpen: open });
+    if (open) {
+      void get().fetchTimeline(get().timelineBranchFilter);
+    } else {
+      set({ isPlayingTimeline: false });
+    }
+  },
+
+  fetchTimeline: async (branchFilter) => {
+    const { workspaceId, activeBranch, snapshots } = get();
+    const resolvedFilter =
+      branchFilter === undefined ? get().timelineBranchFilter : branchFilter;
+    set({ isTimelineLoading: true, ledgerError: null });
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      if (resolvedFilter) params.set('branch_name', resolvedFilter);
+      const res = await fetch(`/api/snapshots/timeline?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as SnapshotTimelineResponse;
+      const currentTargetId = get().isTimeTraveling
+        ? get().timeTravelSnapshotId
+        : get().activeSnapshotId;
+      const matchedIdx = currentTargetId
+        ? data.timeline.findIndex((e) => e.snapshot_id === currentTargetId)
+        : -1;
+      const fallbackIdx = data.timeline.length > 0 ? data.timeline.length - 1 : -1;
+
+      set({
+        timelineEntries: data.timeline,
+        branchSummaries: data.branches,
+        timelineBranchFilter: resolvedFilter,
+        timeTravelIndex: matchedIdx >= 0 ? matchedIdx : fallbackIdx,
+        isTimelineLoading: false,
+      });
+    } catch (err) {
+      // Graceful local fallback from already-loaded snapshots
+      const fallback = buildLocalTimelineFallback(
+        snapshots,
+        activeBranch,
+        workspaceId,
+        resolvedFilter
+      );
+      const currentTargetId = get().isTimeTraveling
+        ? get().timeTravelSnapshotId
+        : get().activeSnapshotId;
+      const matchedIdx = currentTargetId
+        ? fallback.timeline.findIndex((e) => e.snapshot_id === currentTargetId)
+        : -1;
+      const fallbackIdx = fallback.timeline.length > 0 ? fallback.timeline.length - 1 : -1;
+
+      set({
+        timelineEntries: fallback.timeline,
+        branchSummaries: fallback.branches,
+        timelineBranchFilter: resolvedFilter,
+        timeTravelIndex: matchedIdx >= 0 ? matchedIdx : fallbackIdx,
+        isTimelineLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Unable to reach timeline API',
+      });
+    }
+  },
+
+  setTimelineBranchFilter: async (branch) => {
+    set({ isPlayingTimeline: false });
+    await get().fetchTimeline(branch);
+  },
+
+  scrubToIndex: async (index) => {
+    const { timelineEntries } = get();
+    if (timelineEntries.length === 0) return;
+
+    const clamped = clampScrubIndex(index, timelineEntries.length);
+    const entry = timelineEntries[clamped];
+    if (!entry) return;
+
+    const seq = ++latestScrubSeq;
+    abortAllStreams();
+
+    // Capture live working canvas once when entering time-travel preview
+    const before = get();
+    const buffer: LiveWorkingBuffer = before.isTimeTraveling && before.liveWorkingBuffer
+      ? before.liveWorkingBuffer
+      : {
+          nodes: before.nodes,
+          edges: before.edges,
+          totalTokens: before.totalTokens,
+          activeBranch: before.activeBranch,
+          activeSnapshotId: before.activeSnapshotId,
+          isDirty: before.isDirty,
+          compileResult: before.compileResult,
+          lastAttributionResult: before.lastAttributionResult,
+          activeInferenceMode: before.activeInferenceMode,
+          lastFallbackReason: before.lastFallbackReason,
+        };
+
+    set({
+      streamingNodeIds: {},
+      attributingNodeId: null,
+      liveWorkingBuffer: buffer,
+      isTimeTraveling: true,
+      timeTravelIndex: clamped,
+      timeTravelSnapshotId: entry.snapshot_id,
+    });
+
+    try {
+      let snap = snapshotPayloadCache.get(entry.snapshot_id);
+      if (!snap) {
+        const res = await fetch(`/api/snapshots/${encodeURIComponent(entry.snapshot_id)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        snap = (await res.json()) as GraphSnapshot;
+        snapshotPayloadCache.set(snap.snapshot_id, snap);
+      }
+
+      if (seq !== latestScrubSeq) return;
+
+      const hydrated = hydrateSnapshotPayload(snap);
+      set({
+        nodes: hydrated.nodes,
+        edges: hydrated.edges,
+        selectedNodeId: null,
+        compileResult: null,
+        lastAttributionResult: null,
+        totalTokens: calculateTokens(hydrated.nodes),
+        activeBranch: snap.branch_name || entry.branch_name,
+        activeSnapshotId: snap.snapshot_id,
+        activeInferenceMode: hydrated.inferenceMode,
+        lastFallbackReason: hydrated.fallbackReason,
+        isDirty: false,
+      });
+    } catch (err) {
+      if (seq !== latestScrubSeq) return;
+      set({
+        isPlayingTimeline: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to load snapshot for scrub',
+      });
+    }
+  },
+
+  scrubToSnapshot: async (snapshotId) => {
+    set({ isTimelineOpen: true, isPlayingTimeline: false });
+    if (get().timelineEntries.length === 0) {
+      await get().fetchTimeline(get().timelineBranchFilter);
+    }
+    let idx = get().timelineEntries.findIndex((e) => e.snapshot_id === snapshotId);
+    if (idx < 0 && get().timelineBranchFilter !== null) {
+      await get().fetchTimeline(null);
+      idx = get().timelineEntries.findIndex((e) => e.snapshot_id === snapshotId);
+    }
+    if (idx >= 0) {
+      await get().scrubToIndex(idx);
+    }
+  },
+
+  stepTimeline: async (delta) => {
+    const { timelineEntries, timeTravelIndex, isTimeTraveling } = get();
+    if (timelineEntries.length === 0) return;
+    const base =
+      timeTravelIndex >= 0 ? timeTravelIndex : timelineEntries.length - 1;
+    const next = !isTimeTraveling && delta < 0
+      ? Math.max(0, base + delta)
+      : clampScrubIndex(base + delta, timelineEntries.length);
+    await get().scrubToIndex(next);
+  },
+
+  setPlayingTimeline: (playing) => {
+    const { timelineEntries, timeTravelIndex } = get();
+    if (playing && timelineEntries.length <= 1) {
+      set({ isPlayingTimeline: false });
+      return;
+    }
+    if (playing && timeTravelIndex >= timelineEntries.length - 1) {
+      // Restart playback cleanly from oldest snapshot
+      void get().scrubToIndex(0);
+    }
+    set({ isPlayingTimeline: playing });
+  },
+
+  setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
+
+  returnToLive: () => {
+    abortAllStreams();
+    latestScrubSeq += 1;
+    const { liveWorkingBuffer, timelineEntries } = get();
+    if (!liveWorkingBuffer) {
+      set({
+        isTimeTraveling: false,
+        timeTravelSnapshotId: null,
+        isPlayingTimeline: false,
+      });
+      return;
+    }
+    const restoredIdx = liveWorkingBuffer.activeSnapshotId
+      ? timelineEntries.findIndex(
+          (e) => e.snapshot_id === liveWorkingBuffer.activeSnapshotId
+        )
+      : timelineEntries.length - 1;
+
+    set({
+      nodes: liveWorkingBuffer.nodes,
+      edges: liveWorkingBuffer.edges,
+      totalTokens: liveWorkingBuffer.totalTokens,
+      activeBranch: liveWorkingBuffer.activeBranch,
+      activeSnapshotId: liveWorkingBuffer.activeSnapshotId,
+      isDirty: liveWorkingBuffer.isDirty,
+      compileResult: liveWorkingBuffer.compileResult,
+      lastAttributionResult: liveWorkingBuffer.lastAttributionResult,
+      activeInferenceMode: liveWorkingBuffer.activeInferenceMode,
+      lastFallbackReason: liveWorkingBuffer.lastFallbackReason,
+      isTimeTraveling: false,
+      timeTravelSnapshotId: null,
+      timeTravelIndex: restoredIdx >= 0 ? restoredIdx : timelineEntries.length - 1,
+      isPlayingTimeline: false,
+      liveWorkingBuffer: null,
+      streamingNodeIds: {},
+      attributingNodeId: null,
+    });
+  },
+
+  applyTimeTravelSnapshot: () => {
+    const { timeTravelSnapshotId } = get();
+    set({
+      isTimeTraveling: false,
+      timeTravelSnapshotId: null,
+      isPlayingTimeline: false,
+      liveWorkingBuffer: null,
+      isDirty: false,
+      activeSnapshotId: timeTravelSnapshotId ?? get().activeSnapshotId,
+    });
+    void get().compileGraph();
+  },
+
+  diffTimeTravelAgainstLive: async () => {
+    const {
+      timeTravelSnapshotId,
+      liveWorkingBuffer,
+      nodes,
+      edges,
+      maxContextLimit,
+    } = get();
+    if (!timeTravelSnapshotId) return;
+    const targetNodes = liveWorkingBuffer ? liveWorkingBuffer.nodes : nodes;
+    const targetEdges = liveWorkingBuffer ? liveWorkingBuffer.edges : edges;
+    set({ isLedgerLoading: true, ledgerError: null, isLedgerOpen: true });
+    try {
+      const res = await fetch('/api/snapshots/diff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_snapshot_id: timeTravelSnapshotId,
+          target_nodes: serializeNodes(targetNodes),
+          target_edges: serializeEdges(targetEdges),
+          max_context_limit: maxContextLimit,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const diff = (await res.json()) as SnapshotDiffResponse;
+      set({
+        snapshotDiff: diff,
+        isLedgerLoading: false,
+      });
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to diff scrubbed snapshot',
+      });
+    }
+  },
+
+  checkoutBranch: async (branchName) => {
+    const { workspaceId } = get();
+    abortAllStreams();
+    latestScrubSeq += 1;
+    set({
+      isLedgerLoading: true,
+      ledgerError: null,
+      isPlayingTimeline: false,
+      isTimeTraveling: false,
+      timeTravelSnapshotId: null,
+      liveWorkingBuffer: null,
+    });
+    try {
+      const res = await fetch('/api/branches/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          branch_name: branchName,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const head = (await res.json()) as GraphSnapshot;
+      snapshotPayloadCache.set(head.snapshot_id, head);
+      const hydrated = hydrateSnapshotPayload(head);
+      set({
+        nodes: hydrated.nodes,
+        edges: hydrated.edges,
+        selectedNodeId: null,
+        compileResult: null,
+        lastAttributionResult: null,
+        totalTokens: calculateTokens(hydrated.nodes),
+        activeBranch: head.branch_name || branchName,
+        activeSnapshotId: head.snapshot_id,
+        activeInferenceMode: hydrated.inferenceMode,
+        lastFallbackReason: hydrated.fallbackReason,
+        isDirty: false,
+        isLedgerLoading: false,
+      });
+      await get().fetchSnapshots();
+      await get().fetchTimeline(get().timelineBranchFilter);
+      await get().compileGraph();
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to checkout branch',
+      });
+    }
+  },
+
+  renameBranch: async (oldName, newName) => {
+    const { workspaceId, activeBranch, timelineBranchFilter } = get();
+    const cleanNew = newName.trim();
+    if (!cleanNew) return false;
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const res = await fetch('/api/branches/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          old_name: oldName,
+          new_name: cleanNew,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      snapshotPayloadCache.clear();
+      set({
+        activeBranch: activeBranch === oldName ? cleanNew : activeBranch,
+        timelineBranchFilter:
+          timelineBranchFilter === oldName ? cleanNew : timelineBranchFilter,
+        isLedgerLoading: false,
+      });
+      await get().fetchSnapshots();
+      await get().fetchTimeline(
+        timelineBranchFilter === oldName ? cleanNew : timelineBranchFilter
+      );
+      return true;
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to rename branch',
+      });
+      return false;
+    }
+  },
+
+  deleteBranch: async (branchName) => {
+    const { workspaceId, activeBranch, timelineBranchFilter } = get();
+    set({ isLedgerLoading: true, ledgerError: null });
+    try {
+      const params = new URLSearchParams({
+        workspace_id: workspaceId,
+        branch_name: branchName,
+      });
+      const res = await fetch(`/api/branches?${params.toString()}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as BranchDeleteResponse;
+      snapshotPayloadCache.clear();
+
+      const nextFilter = timelineBranchFilter === branchName ? null : timelineBranchFilter;
+      const liveWasOnDeleted = get().liveWorkingBuffer?.activeBranch === branchName;
+      const currentWasOnDeleted = activeBranch === branchName || liveWasOnDeleted;
+
+      if (get().isTimeTraveling && !liveWasOnDeleted && get().activeBranch === branchName) {
+        get().returnToLive();
+      }
+
+      set({
+        activeBranch: currentWasOnDeleted ? data.active_branch : activeBranch,
+        timelineBranchFilter: nextFilter,
+        isLedgerLoading: false,
+        ...(liveWasOnDeleted
+          ? {
+              isTimeTraveling: false,
+              timeTravelSnapshotId: null,
+              isPlayingTimeline: false,
+              liveWorkingBuffer: null,
+            }
+          : {}),
+      });
+      await get().fetchSnapshots();
+      await get().fetchTimeline(nextFilter);
+      if (currentWasOnDeleted) {
+        await get().checkoutBranch(data.active_branch);
+      }
+      return true;
+    } catch (err) {
+      set({
+        isLedgerLoading: false,
+        ledgerError: err instanceof Error ? err.message : 'Failed to delete branch',
+      });
+      return false;
     }
   },
 }));
