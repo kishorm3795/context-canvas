@@ -277,6 +277,61 @@ class SnapshotDiffResponse(BaseModel):
     prompt_diff: DiffResponse
 
 
+class BranchSummary(BaseModel):
+    branch_name: str
+    head_snapshot_id: str
+    root_snapshot_id: str
+    snapshot_count: int = Field(ge=0)
+    latest_timestamp: str
+    head_tokens: int = 0
+    is_active: bool = False
+
+
+class TimelineEntry(BaseModel):
+    index: int = Field(ge=0)
+    snapshot_id: str
+    parent_id: Optional[str] = None
+    branch_name: str
+    label: str = ""
+    commit_message: str = ""
+    timestamp: str
+    total_tokens: int = 0
+    token_delta_from_parent: int = 0
+    node_count: int = 0
+    edge_count: int = 0
+    depth: int = Field(default=0, ge=0)
+    lane: int = Field(default=0, ge=0)
+    is_branch_head: bool = False
+    is_fork_point: bool = False
+    children_ids: List[str] = Field(default_factory=list)
+
+
+class SnapshotTimelineResponse(BaseModel):
+    workspace_id: str
+    active_branch: str = "main"
+    branches: List[BranchSummary] = Field(default_factory=list)
+    timeline: List[TimelineEntry] = Field(default_factory=list)
+
+
+class BranchCheckoutRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    branch_name: str
+
+
+class BranchRenameRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    old_name: str
+    new_name: str
+
+
+class BranchDeleteResponse(BaseModel):
+    deleted: bool
+    workspace_id: str
+    branch_name: str
+    deleted_count: int = 0
+    active_branch: str = "main"
+
+
 class InferenceStreamRequest(BaseModel):
     workspace_id: str = "ws_01"
     target_id: Optional[str] = None
