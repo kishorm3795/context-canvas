@@ -9,14 +9,19 @@ import {
   Trash2,
   RefreshCw,
   ArrowRight,
+  History,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
+import { getBranchColor } from '../../utils/timelineMath';
 
 export const LedgerDrawer: React.FC = () => {
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
   const setLedgerOpen = useGraphStore((s) => s.setLedgerOpen);
   const snapshots = useGraphStore((s) => s.snapshots);
   const branches = useGraphStore((s) => s.branches);
+  const branchSummaries = useGraphStore((s) => s.branchSummaries);
   const activeBranch = useGraphStore((s) => s.activeBranch);
   const activeSnapshotId = useGraphStore((s) => s.activeSnapshotId);
   const isLedgerLoading = useGraphStore((s) => s.isLedgerLoading);
@@ -24,10 +29,15 @@ export const LedgerDrawer: React.FC = () => {
   const snapshotDiff = useGraphStore((s) => s.snapshotDiff);
 
   const fetchSnapshots = useGraphStore((s) => s.fetchSnapshots);
+  const fetchTimeline = useGraphStore((s) => s.fetchTimeline);
   const saveSnapshot = useGraphStore((s) => s.saveSnapshot);
   const loadSnapshot = useGraphStore((s) => s.loadSnapshot);
+  const scrubToSnapshot = useGraphStore((s) => s.scrubToSnapshot);
   const forkSnapshotBranch = useGraphStore((s) => s.forkSnapshotBranch);
   const deleteSnapshot = useGraphStore((s) => s.deleteSnapshot);
+  const checkoutBranch = useGraphStore((s) => s.checkoutBranch);
+  const renameBranch = useGraphStore((s) => s.renameBranch);
+  const deleteBranch = useGraphStore((s) => s.deleteBranch);
   const diffSnapshotAgainstLive = useGraphStore((s) => s.diffSnapshotAgainstLive);
   const clearSnapshotDiff = useGraphStore((s) => s.clearSnapshotDiff);
   const spawnDiffNodeFromSnapshot = useGraphStore((s) => s.spawnDiffNodeFromSnapshot);
@@ -36,6 +46,8 @@ export const LedgerDrawer: React.FC = () => {
   const [commitMessage, setCommitMessage] = useState('');
   const [forkTargetId, setForkTargetId] = useState<string | null>(null);
   const [forkBranchName, setForkBranchName] = useState('');
+  const [renamingBranch, setRenamingBranch] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   if (!isLedgerOpen) return null;
 
@@ -58,6 +70,24 @@ export const LedgerDrawer: React.FC = () => {
   const handleSelectBranchFilter = (branch: string | null) => {
     setBranchFilter(branch);
     void fetchSnapshots(branch);
+  };
+
+  const handleRenameSubmit = async (oldName: string) => {
+    const ok = await renameBranch(oldName, renameValue);
+    if (ok) {
+      if (branchFilter === oldName) {
+        setBranchFilter(renameValue.trim());
+      }
+      setRenamingBranch(null);
+      setRenameValue('');
+    }
+  };
+
+  const handleDeleteBranch = async (branchName: string) => {
+    const ok = await deleteBranch(branchName);
+    if (ok && branchFilter === branchName) {
+      setBranchFilter(null);
+    }
   };
 
   const handleSpawnDiffNode = () => {
@@ -96,7 +126,10 @@ export const LedgerDrawer: React.FC = () => {
 
         <div className="flex items-center gap-1">
           <button
-            onClick={() => void fetchSnapshots(branchFilter)}
+            onClick={() => {
+              void fetchSnapshots(branchFilter);
+              void fetchTimeline();
+            }}
             title="Refresh Ledger"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
           >
@@ -135,6 +168,112 @@ export const LedgerDrawer: React.FC = () => {
           </button>
         </div>
       </form>
+
+      {/* Branch Management Section */}
+      {branchSummaries.length > 0 && (
+        <div className="px-3 py-2 border-b border-white/10 space-y-1.5 bg-slate-950/35">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span>Branches ({branchSummaries.length})</span>
+            <span className="text-[9px] text-slate-500">Click to checkout</span>
+          </div>
+          <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+            {branchSummaries.map((b, idx) => {
+              const color = getBranchColor(b.branch_name, b.branch_name === 'main' ? 0 : idx);
+              const isRenamingThis = renamingBranch === b.branch_name;
+              const isCurrent = b.branch_name === activeBranch;
+              return (
+                <div
+                  key={b.branch_name}
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-mono ${
+                    isCurrent
+                      ? 'bg-purple-500/15 border-purple-400/35 text-slate-100'
+                      : 'bg-slate-900/70 border-white/5 text-slate-300'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: color }}
+                  />
+                  {isRenamingThis ? (
+                    <>
+                      <input
+                        type="text"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleRenameSubmit(b.branch_name);
+                          if (e.key === 'Escape') {
+                            setRenamingBranch(null);
+                            setRenameValue('');
+                          }
+                        }}
+                        autoFocus
+                        className="flex-1 min-w-0 bg-slate-950 border border-purple-400/50 rounded px-1.5 py-0.5 text-[10px] font-mono text-slate-100 focus:outline-none"
+                      />
+                      <button
+                        onClick={() => void handleRenameSubmit(b.branch_name)}
+                        title="Confirm Rename"
+                        className="p-0.5 rounded text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          setRenamingBranch(null);
+                          setRenameValue('');
+                        }}
+                        title="Cancel Rename"
+                        className="p-0.5 rounded text-slate-400 hover:bg-white/10"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => void checkoutBranch(b.branch_name)}
+                        className="flex-1 min-w-0 text-left truncate hover:text-cyan-300 transition-colors"
+                        title={`Checkout branch ${b.branch_name} (${b.head_snapshot_id})`}
+                      >
+                        {b.branch_name}
+                      </button>
+                      <span className="text-slate-500 tabular-nums shrink-0">
+                        {b.snapshot_count} · {b.head_tokens}t
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[8px] px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
+                          ACTIVE
+                        </span>
+                      )}
+                      {b.branch_name !== 'main' && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setRenamingBranch(b.branch_name);
+                              setRenameValue(b.branch_name);
+                            }}
+                            title={`Rename branch ${b.branch_name}`}
+                            className="p-0.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/5"
+                          >
+                            <Pencil className="w-2.5 h-2.5" />
+                          </button>
+                          <button
+                            onClick={() => void handleDeleteBranch(b.branch_name)}
+                            title={`Delete branch ${b.branch_name}`}
+                            className="p-0.5 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Branch Filter Tabs */}
       <div className="px-3 py-2 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto bg-slate-950/20">
@@ -349,6 +488,14 @@ export const LedgerDrawer: React.FC = () => {
                   >
                     <RotateCcw className="w-3 h-3" />
                     Restore
+                  </button>
+
+                  <button
+                    onClick={() => void scrubToSnapshot(snap.snapshot_id)}
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 rounded bg-slate-900 hover:bg-amber-500/20 text-amber-300 border border-white/5 text-[10px] font-mono transition-colors"
+                    title="Preview Snapshot in Time-Travel Scrubber"
+                  >
+                    <History className="w-3 h-3" />
                   </button>
 
                   <button
