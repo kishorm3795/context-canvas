@@ -378,3 +378,75 @@ class AttributionResponse(BaseModel):
     node_attributions: Dict[str, NodeAttributionDetail] = Field(default_factory=dict)
     edge_attributions: Dict[str, float] = Field(default_factory=dict)
     metrics: LLMMetrics = Field(default_factory=LLMMetrics)
+
+
+# --- Phase 5: Automated Eval & Regression Suite Models ---
+
+AssertionType = Literal[
+    "contains",
+    "not_contains",
+    "regex",
+    "max_tokens",
+    "min_tokens",
+    "similarity_to_reference",
+    "json_valid",
+]
+EvalTargetKind = Literal["live_canvas", "snapshot", "branch_head"]
+RegressionStatus = Literal["regressed", "improved", "unchanged", "new", "removed"]
+
+
+class EvalAssertion(BaseModel):
+    id: str
+    type: AssertionType
+    label: str = ""
+    value: Optional[str] = None
+    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    weight: float = Field(default=1.0, gt=0.0)
+
+
+class EvalTestCase(BaseModel):
+    id: str
+    name: str
+    prompt_override: Optional[str] = None
+    prompt_node_id: Optional[str] = None
+    reference_output: Optional[str] = None
+    assertions: List[EvalAssertion] = Field(default_factory=list)
+
+
+class EvalTarget(BaseModel):
+    id: str
+    kind: EvalTargetKind
+    label: str
+    snapshot_id: Optional[str] = None
+    branch_name: Optional[str] = None
+
+
+class EvalSuite(BaseModel):
+    suite_id: str
+    workspace_id: str = "ws_01"
+    name: str
+    description: str = ""
+    cases: List[EvalTestCase] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class EvalSuiteCreateRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    suite_id: Optional[str] = None
+    name: str
+    description: str = ""
+    cases: List[EvalTestCase] = Field(default_factory=list)
+
+
+class EvalSuiteUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    cases: Optional[List[EvalTestCase]] = None
+
+
+class EvalSuiteListResponse(BaseModel):
+    workspace_id: str
+    suites: List[EvalSuite] = Field(default_factory=list)
+
+
