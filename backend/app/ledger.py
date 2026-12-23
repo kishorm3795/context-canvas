@@ -972,3 +972,76 @@ class SQLiteLedger:
             self._list_eval_runs_sync, workspace_id, suite_id, limit, offset
         )
 
+    def _duplicate_eval_suite_sync(
+        self,
+        suite_id: str,
+        new_name: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+    ) -> Optional[EvalSuite]:
+        source = self._get_eval_suite_sync(suite_id)
+        if source is None:
+            return None
+        clone_req = EvalSuiteCreateRequest(
+            workspace_id=workspace_id or source.workspace_id,
+            name=(new_name or f"{source.name} (Copy)").strip(),
+            description=source.description,
+            cases=source.cases,
+        )
+        return self._create_eval_suite_sync(clone_req)
+
+    async def duplicate_eval_suite(
+        self,
+        suite_id: str,
+        new_name: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+    ) -> Optional[EvalSuite]:
+        return await asyncio.to_thread(
+            self._duplicate_eval_suite_sync, suite_id, new_name, workspace_id
+        )
+
+    def _list_full_eval_runs_for_suite_sync(
+        self, suite_id: str, limit: int = 100
+    ) -> List[EvalRun]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM eval_runs
+                WHERE suite_id = ?
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (suite_id, max(1, min(200, limit))),
+            ).fetchall()
+        return [self._row_to_eval_run(r) for r in rows]
+
+    async def list_full_eval_runs_for_suite(
+        self, suite_id: str, limit: int = 100
+    ) -> List[EvalRun]:
+        return await asyncio.to_thread(
+            self._list_full_eval_runs_for_suite_sync, suite_id, limit
+        )
+
+    def _get_eval_run_sync(self, run_id: str) -> Optional[EvalRun]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM eval_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._row_to_eval_run(row)
+
+    async def get_eval_run(self, run_id: str) -> Optional[EvalRun]:
+        return await asyncio.to_thread(self._get_eval_run_sync, run_id)
+
+    def _delete_eval_run_sync(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM eval_runs WHERE run_id = ?",
+                (run_id,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    async def delete_eval_run(self, run_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_eval_run_sync, run_id)
