@@ -237,9 +237,18 @@ export interface GraphState {
   clearEvalComparison: () => void;
   evalValidation: EvalSuiteValidationResponse | null;
   evalSuiteStats: EvalSuiteStatsResponse | null;
+  evalGateResult: EvalRegressionGateResponse | null;
   duplicateEvalSuite: (suiteId: string, newName?: string) => Promise<EvalSuite | null>;
   validateEvalSuiteDraft: (name: string, cases: EvalTestCase[]) => Promise<EvalSuiteValidationResponse | null>;
   fetchEvalSuiteStats: (suiteId: string) => Promise<void>;
+  exportEvalRun: (runId: string, format: 'csv' | 'markdown') => Promise<string | null>;
+  evaluateRegressionGate: (params: {
+    baselineRunId: string;
+    candidateRunId: string;
+    maxRegressed?: number;
+    minPassRate?: number;
+    minAvgScore?: number;
+  }) => Promise<EvalRegressionGateResponse | null>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -493,6 +502,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   evalError: null,
   evalValidation: null,
   evalSuiteStats: null,
+  evalGateResult: null,
 
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
@@ -2291,4 +2301,54 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     }
   },
 
+  exportEvalRun: async (runId, format) => {
+    try {
+      const params = new URLSearchParams({ format });
+      const res = await fetch(`/api/evals/runs/${runId}/export?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : `Failed to export eval run (${format})`,
+      });
+      return null;
+    }
+  },
+
+  evaluateRegressionGate: async ({
+    baselineRunId,
+    candidateRunId,
+    maxRegressed = 0,
+    minPassRate = 0,
+    minAvgScore = 0,
+  }) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/compare/gate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseline_run_id: baselineRunId,
+          candidate_run_id: candidateRunId,
+          max_regressed: maxRegressed,
+          min_pass_rate: minPassRate,
+          min_avg_score: minAvgScore,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const gate = (await res.json()) as EvalRegressionGateResponse;
+      set({
+        evalGateResult: gate,
+        evalComparison: gate.comparison,
+        isEvalLoading: false,
+      });
+      return gate;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to evaluate regression gate',
+      });
+      return null;
+    }
+  },
 }));
