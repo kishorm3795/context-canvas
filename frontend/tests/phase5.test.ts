@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildExportCsv,
   buildExportMarkdown,
   buildMatrixRows,
+  filterMatrixRows,
   formatAssertionRule,
   formatPassRate,
   formatScoreDelta,
+  getFlakyBadgeClasses,
+  getGateVerdictClasses,
   getScoreColorTier,
 } from '../src/utils/evalMath';
 import { useGraphStore } from '../src/store/useGraphStore';
@@ -365,5 +369,92 @@ describe('useGraphStore Phase 5 eval state & actions', () => {
     assert.equal(useGraphStore.getState().activeEvalRun, null);
     assert.equal(useGraphStore.getState().evalComparison, null);
     assert.equal(useGraphStore.getState().evalRuns.length, 0);
+  });
+
+  it('supports CSV export, matrix filtering, suite duplicate/validate/stats, and regression gate', async () => {
+    const run = makeSampleRun();
+    const matrix = buildMatrixRows(run);
+
+    const csvText = buildExportCsv(run);
+    assert.match(csvText, /^run_id,suite_name,case_id,/);
+    assert.match(csvText, /6-Hour Reporting Window/);
+
+    const failedOnly = filterMatrixRows(matrix.rows, { onlyFailed: true });
+    assert.equal(failedOnly.length, 1);
+    assert.equal(failedOnly[0].case_id, 'case_timeframe');
+
+    const searched = filterMatrixRows(matrix.rows, { query: 'json' });
+    assert.equal(searched.length, 1);
+    assert.equal(searched[0].case_id, 'case_json');
+
+    assert.match(getFlakyBadgeClasses(true), /amber/);
+    assert.match(getGateVerdictClasses(true), /emerald/);
+    assert.match(getGateVerdictClasses(false), /rose/);
+
+    const suite = makeSampleSuite();
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/duplicate') && method === 'POST') {
+        return makeJsonResponse({ ...suite, suite_id: 'suite_clone', name: 'RBI Clone' });
+      }
+      if (url.includes('/validate') && method === 'POST') {
+        return makeJsonResponse({ valid: true, issues: [] });
+      }
+      if (url.includes('/stats') && method === 'GET') {
+        return makeJsonResponse({
+          suite_id: suite.suite_id,
+          suite_name: suite.name,
+          total_runs: 2,
+          overall_pass_rate: 0.75,
+          overall_avg_score: 0.75,
+          case_summaries: [],
+          assertion_stats: [],
+        });
+      }
+      if (url.includes('/export') && method === 'GET') {
+        return new Response('run_id,case_id\nrun_001,case_timeframe\n', { status: 200 });
+      }
+      if (url.endsWith('/api/evals/compare/gate') && method === 'POST') {
+        return makeJsonResponse({
+          passed: false,
+          baseline_run_id: 'run_000',
+          candidate_run_id: 'run_001',
+          reasons: ['Regressed cases (1) exceeded max_regressed (0).'],
+          comparison: {
+            baseline_run_id: 'run_000',
+            candidate_run_id: 'run_001',
+            baseline_suite_name: suite.name,
+            candidate_suite_name: suite.name,
+            score_delta: -0.25,
+            pass_rate_delta: -0.25,
+            regressed_count: 1,
+            improved_count: 0,
+            unchanged_count: 1,
+            new_count: 0,
+            removed_count: 0,
+            items: [],
+            summary_text: 'Score -0.25',
+          },
+        });
+      }
+      return makeJsonResponse({ ok: true });
+    };
+
+    const dup = await useGraphStore.getState().duplicateEvalSuite(suite.suite_id, 'RBI Clone');
+    assert.equal(dup?.suite_id, 'suite_clone');
+    const val = await useGraphStore.getState().validateEvalSuiteDraft('Clean', suite.cases);
+    assert.equal(val?.valid, true);
+    await useGraphStore.getState().fetchEvalSuiteStats(suite.suite_id);
+    assert.equal(useGraphStore.getState().evalSuiteStats?.total_runs, 2);
+    const csvOut = await useGraphStore.getState().exportEvalRun('run_001', 'csv');
+    assert.match(csvOut ?? '', /^run_id,case_id/);
+    const gate = await useGraphStore.getState().evaluateRegressionGate({
+      baselineRunId: 'run_000',
+      candidateRunId: 'run_001',
+      maxRegressed: 0,
+    });
+    assert.equal(gate?.passed, false);
+    assert.equal(useGraphStore.getState().evalGateResult?.reasons.length, 1);
   });
 });
