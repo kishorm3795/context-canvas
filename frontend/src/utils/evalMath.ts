@@ -156,3 +156,56 @@ export function buildExportMarkdown(
 
   return lines.join('\n');
 }
+
+function csvSafeCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const neutralized =
+    raw.length > 0 && ['=', '+', '-', '@', '\t', '\r'].includes(raw[0]) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  }
+  return neutralized;
+}
+
+export function buildExportCsv(run: EvalRun): string {
+  const header = [
+    'run_id',
+    'suite_name',
+    'case_id',
+    'case_name',
+    'target_id',
+    'target_label',
+    'branch_name',
+    'snapshot_id',
+    'passed',
+    'score',
+    'total_context_tokens',
+    'completion_tokens',
+    'latency_ms',
+    'inference_mode',
+    'output',
+  ].join(',');
+
+  const body = run.results.map((cell) =>
+    [
+      csvSafeCell(run.run_id),
+      csvSafeCell(run.suite_name),
+      csvSafeCell(cell.case_id),
+      csvSafeCell(cell.case_name),
+      csvSafeCell(cell.target_id),
+      csvSafeCell(cell.target_label),
+      csvSafeCell(cell.branch_name ?? ''),
+      csvSafeCell(cell.snapshot_id ?? ''),
+      cell.passed ? 'true' : 'false',
+      cell.score.toFixed(4),
+      cell.total_context_tokens,
+      cell.completion_tokens,
+      cell.latency_ms.toFixed(2),
+      csvSafeCell(cell.inference_mode),
+      csvSafeCell(cell.output),
+    ].join(',')
+  );
+
+  return [header, ...body].join('\n');
+}
+
