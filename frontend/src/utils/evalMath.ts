@@ -77,3 +77,82 @@ export function formatAssertionRule(assertion: EvalAssertion): string {
   }
 }
 
+export function buildMatrixRows(run: EvalRun): {
+  targets: EvalTarget[];
+  rows: EvalMatrixRow[];
+} {
+  const rowOrder: string[] = [];
+  const rowMap = new Map<string, EvalMatrixRow>();
+
+  for (const res of run.results) {
+    let row = rowMap.get(res.case_id);
+    if (!row) {
+      row = {
+        case_id: res.case_id,
+        case_name: res.case_name,
+        cells: {},
+      };
+      rowMap.set(res.case_id, row);
+      rowOrder.push(res.case_id);
+    }
+    row.cells[res.target_id] = res;
+  }
+
+  return {
+    targets: run.targets,
+    rows: rowOrder.map((id) => rowMap.get(id)!),
+  };
+}
+
+export function buildExportMarkdown(
+  run: EvalRun,
+  comparison?: EvalRunCompareResponse | null
+): string {
+  const lines: string[] = [
+    `# Loom Eval Report — ${run.suite_name}`,
+    '',
+    `- **Run ID:** \`${run.run_id}\``,
+    `- **Created:** ${run.created_at}`,
+    `- **Inference Mode:** ${run.inference_mode}`,
+    `- **Pass Rate:** ${formatPassRate(run.overall_pass_rate)} (${run.passed_count}/${run.total_cells})`,
+    `- **Avg Score:** ${(run.overall_avg_score * 100).toFixed(1)}%`,
+    '',
+  ];
+
+  const { targets, rows } = buildMatrixRows(run);
+  if (targets.length > 0 && rows.length > 0) {
+    lines.push('## Matrix');
+    lines.push('');
+    const header = `| Test Case | ${targets.map((t) => t.label).join(' | ')} |`;
+    const divider = `| --- | ${targets.map(() => '---').join(' | ')} |`;
+    lines.push(header, divider);
+
+    for (const row of rows) {
+      const cells = targets.map((t) => {
+        const cell = row.cells[t.id];
+        if (!cell) return '—';
+        const status = cell.passed ? 'PASS' : 'FAIL';
+        return `${status} ${Math.round(cell.score * 100)}% (${cell.total_context_tokens}t)`;
+      });
+      lines.push(`| ${row.case_name} | ${cells.join(' | ')} |`);
+    }
+    lines.push('');
+  }
+
+  if (comparison) {
+    lines.push('## Regression Comparison');
+    lines.push('');
+    lines.push(`- **Baseline:** \`${comparison.baseline_run_id}\` (${comparison.baseline_suite_name})`);
+    lines.push(`- **Candidate:** \`${comparison.candidate_run_id}\` (${comparison.candidate_suite_name})`);
+    lines.push(`- **Summary:** ${comparison.summary_text}`);
+    lines.push('');
+    for (const item of comparison.items) {
+      lines.push(
+        `- [${item.status.toUpperCase()}] **${item.case_name}** (${item.target_label}): ${formatScoreDelta(item.score_delta)}`
+      );
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n');
+}
