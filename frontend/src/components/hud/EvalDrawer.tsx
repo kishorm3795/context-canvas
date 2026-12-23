@@ -18,6 +18,8 @@ import {
   Grid,
   Save,
   SplitSquareHorizontal,
+  CopyPlus,
+  ShieldCheck,
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import type {
@@ -82,6 +84,9 @@ export const EvalDrawer: React.FC = () => {
   const compareEvalRuns = useGraphStore((s) => s.compareEvalRuns);
   const clearEvalComparison = useGraphStore((s) => s.clearEvalComparison);
   const spawnDiffNodeFromEval = useGraphStore((s) => s.spawnDiffNodeFromEval);
+  const evalValidation = useGraphStore((s) => s.evalValidation);
+  const duplicateEvalSuite = useGraphStore((s) => s.duplicateEvalSuite);
+  const validateEvalSuiteDraft = useGraphStore((s) => s.validateEvalSuiteDraft);
 
   const [tab, setTab] = useState<EvalTab>('matrix');
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<string[]>(['live_canvas']);
@@ -707,14 +712,31 @@ export const EvalDrawer: React.FC = () => {
                 <span>{isCreatingNewSuite ? 'New Eval Suite' : 'Edit Suite'}</span>
                 <div className="flex items-center gap-1">
                   {activeSuite && !isCreatingNewSuite && (
-                    <button
-                      onClick={() => void deleteEvalSuite(activeSuite.suite_id)}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      Delete
-                    </button>
+                    <>
+                      <button
+                        onClick={() => void duplicateEvalSuite(activeSuite.suite_id)}
+                        title="Duplicate suite"
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10"
+                      >
+                        <CopyPlus className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={() => void deleteEvalSuite(activeSuite.suite_id)}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Delete
+                      </button>
+                    </>
                   )}
+                  <button
+                    onClick={() => void validateEvalSuiteDraft(draftName, draftCases)}
+                    title="Validate draft assertions"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30"
+                  >
+                    <ShieldCheck className="w-3 h-3" />
+                    Check
+                  </button>
                   <button
                     onClick={() => void handleSaveSuite()}
                     className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 font-semibold"
@@ -724,6 +746,27 @@ export const EvalDrawer: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {evalValidation && (
+                <div
+                  className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-mono space-y-0.5 ${
+                    evalValidation.valid
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    {evalValidation.valid
+                      ? `Valid draft (${evalValidation.issues.length} warning${evalValidation.issues.length === 1 ? '' : 's'})`
+                      : `Validation failed (${evalValidation.issues.length} issue${evalValidation.issues.length === 1 ? '' : 's'})`}
+                  </div>
+                  {evalValidation.issues.map((issue, i) => (
+                    <div key={`${issue.severity}-${i}`} className="text-[9px] opacity-90">
+                      [{issue.severity.toUpperCase()}] {issue.message}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <input
                 type="text"
@@ -887,6 +930,23 @@ export const EvalDrawer: React.FC = () => {
                             title="Assertion weight"
                           />
                         </div>
+                        {(a.type === 'contains' ||
+                          a.type === 'not_contains' ||
+                          a.type === 'regex') && (
+                          <label className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-400 px-0.5 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(a.case_sensitive)}
+                              onChange={(e) =>
+                                handleUpdateAssertion(tc.id, a.id, {
+                                  case_sensitive: e.target.checked,
+                                })
+                              }
+                              className="accent-cyan-400"
+                            />
+                            Case-sensitive
+                          </label>
+                        )}
                       </div>
                     ))}
                   </div>
