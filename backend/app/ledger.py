@@ -888,10 +888,20 @@ class SQLiteLedger:
         return await asyncio.to_thread(self._save_eval_run_sync, run)
 
     def _list_eval_runs_sync(
-        self, workspace_id: str, suite_id: Optional[str] = None
+        self,
+        workspace_id: str,
+        suite_id: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> EvalRunListResponse:
+        safe_limit = max(1, min(200, limit))
+        safe_offset = max(0, offset)
         with self._connect() as conn:
             if suite_id:
+                total_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM eval_runs WHERE workspace_id = ? AND suite_id = ?",
+                    (workspace_id, suite_id),
+                ).fetchone()
                 rows = conn.execute(
                     """
                     SELECT run_id, workspace_id, suite_id, suite_name, baseline_run_id,
@@ -901,10 +911,15 @@ class SQLiteLedger:
                     FROM eval_runs
                     WHERE workspace_id = ? AND suite_id = ?
                     ORDER BY created_at DESC, rowid DESC
+                    LIMIT ? OFFSET ?
                     """,
-                    (workspace_id, suite_id),
+                    (workspace_id, suite_id, safe_limit, safe_offset),
                 ).fetchall()
             else:
+                total_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM eval_runs WHERE workspace_id = ?",
+                    (workspace_id,),
+                ).fetchone()
                 rows = conn.execute(
                     """
                     SELECT run_id, workspace_id, suite_id, suite_name, baseline_run_id,
@@ -914,10 +929,12 @@ class SQLiteLedger:
                     FROM eval_runs
                     WHERE workspace_id = ?
                     ORDER BY created_at DESC, rowid DESC
+                    LIMIT ? OFFSET ?
                     """,
-                    (workspace_id,),
+                    (workspace_id, safe_limit, safe_offset),
                 ).fetchall()
 
+        total_count = int(total_row["cnt"]) if total_row else 0
         summaries = [
             EvalRunSummary(
                 run_id=r["run_id"],
@@ -936,34 +953,22 @@ class SQLiteLedger:
             )
             for r in rows
         ]
-        return EvalRunListResponse(workspace_id=workspace_id, runs=summaries)
+        return EvalRunListResponse(
+            workspace_id=workspace_id,
+            runs=summaries,
+            total_count=total_count,
+            limit=safe_limit,
+            offset=safe_offset,
+        )
 
     async def list_eval_runs(
-        self, workspace_id: str = "ws_01", suite_id: Optional[str] = None
+        self,
+        workspace_id: str = "ws_01",
+        suite_id: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> EvalRunListResponse:
-        return await asyncio.to_thread(self._list_eval_runs_sync, workspace_id, suite_id)
+        return await asyncio.to_thread(
+            self._list_eval_runs_sync, workspace_id, suite_id, limit, offset
+        )
 
-    def _get_eval_run_sync(self, run_id: str) -> Optional[EvalRun]:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM eval_runs WHERE run_id = ?",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._row_to_eval_run(row)
-
-    async def get_eval_run(self, run_id: str) -> Optional[EvalRun]:
-        return await asyncio.to_thread(self._get_eval_run_sync, run_id)
-
-    def _delete_eval_run_sync(self, run_id: str) -> bool:
-        with self._connect() as conn:
-            cursor = conn.execute(
-                "DELETE FROM eval_runs WHERE run_id = ?",
-                (run_id,),
-            )
-            conn.commit()
-            return cursor.rowcount > 0
-
-    async def delete_eval_run(self, run_id: str) -> bool:
-        return await asyncio.to_thread(self._delete_eval_run_sync, run_id)
