@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app.attribution import compute_leave_one_out_attribution
 from app.diff_engine import compute_snapshot_diff, compute_text_diff
+from app.eval_engine import build_default_eval_suite
 from app.graph_compiler import DAGCompiler, estimate_token_count
 from app.inference import (
     get_ollama_base_url,
@@ -31,6 +32,10 @@ from app.schemas import (
     CompileResponse,
     DiffRequest,
     DiffResponse,
+    EvalSuite,
+    EvalSuiteCreateRequest,
+    EvalSuiteListResponse,
+    EvalSuiteUpdateRequest,
     GraphSnapshot,
     InferenceStreamRequest,
     NodeType,
@@ -148,6 +153,7 @@ async def _ensure_ledger(target_app: FastAPI) -> SQLiteLedger:
         ledger = SQLiteLedger()
         await ledger.init_db()
         await ledger.seed_if_empty(build_sample_graph())
+        await ledger.seed_eval_suite_if_empty(build_default_eval_suite())
         target_app.state.ledger = ledger
     return ledger
 
@@ -593,3 +599,63 @@ async def run_attribution(
         temperature=temperature,
         top_p=top_p,
     )
+
+
+# --- Phase 5: Automated Eval & Regression Suite Endpoints ---
+
+
+@app.get("/api/evals/suites", response_model=EvalSuiteListResponse)
+async def list_eval_suites(
+    workspace_id: str = Query(default="ws_01"),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuiteListResponse:
+    return await ledger.list_eval_suites(workspace_id=workspace_id)
+
+
+@app.post("/api/evals/suites", response_model=EvalSuite)
+async def create_eval_suite(
+    request: EvalSuiteCreateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    try:
+        return await ledger.create_eval_suite(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/evals/suites/{suite_id}", response_model=EvalSuite)
+async def get_eval_suite(
+    suite_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    suite = await ledger.get_eval_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return suite
+
+
+@app.put("/api/evals/suites/{suite_id}", response_model=EvalSuite)
+async def update_eval_suite(
+    suite_id: str,
+    request: EvalSuiteUpdateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    try:
+        updated = await ledger.update_eval_suite(suite_id, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return updated
+
+
+@app.delete("/api/evals/suites/{suite_id}")
+async def delete_eval_suite(
+    suite_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> Dict[str, Any]:
+    deleted = await ledger.delete_eval_suite(suite_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return {"deleted": True, "suite_id": suite_id}
+
