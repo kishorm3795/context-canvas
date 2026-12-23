@@ -1019,3 +1019,100 @@ def compute_eval_suite_stats(
         assertion_stats=assertion_stats,
     )
 
+
+def _csv_safe(value: object) -> str:
+    """Neutralize spreadsheet formula injection while preserving normal values."""
+    text = str(value if value is not None else "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
+def render_eval_run_csv(run: EvalRun) -> str:
+    """Export an EvalRun's cell results as RFC-4180 CSV."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(
+        [
+            "run_id",
+            "suite_name",
+            "case_id",
+            "case_name",
+            "target_id",
+            "target_label",
+            "branch_name",
+            "snapshot_id",
+            "passed",
+            "score",
+            "total_context_tokens",
+            "completion_tokens",
+            "latency_ms",
+            "reference_similarity",
+            "inference_mode",
+            "output",
+        ]
+    )
+    for cell in run.results:
+        writer.writerow(
+            [
+                _csv_safe(run.run_id),
+                _csv_safe(run.suite_name),
+                _csv_safe(cell.case_id),
+                _csv_safe(cell.case_name),
+                _csv_safe(cell.target_id),
+                _csv_safe(cell.target_label),
+                _csv_safe(cell.branch_name or ""),
+                _csv_safe(cell.snapshot_id or ""),
+                "true" if cell.passed else "false",
+                f"{cell.score:.4f}",
+                cell.total_context_tokens,
+                cell.completion_tokens,
+                f"{cell.latency_ms:.2f}",
+                f"{cell.reference_similarity:.4f}" if cell.reference_similarity is not None else "",
+                _csv_safe(cell.inference_mode),
+                _csv_safe(cell.output),
+            ]
+        )
+    return buf.getvalue()
+
+
+def render_eval_run_markdown(run: EvalRun) -> str:
+    """Export an EvalRun summary and Case x Target scoring matrix as Markdown."""
+    lines = [
+        f"# Loom Eval Report — {run.suite_name}",
+        "",
+        f"- **Run ID:** `{run.run_id}`",
+        f"- **Created:** {run.created_at}",
+        f"- **Inference Mode:** {run.inference_mode}",
+        f"- **Pass Rate:** {round(run.overall_pass_rate * 100)}% ({run.passed_count}/{run.total_cells})",
+        f"- **Avg Score:** {run.overall_avg_score * 100:.1f}%",
+        "",
+    ]
+
+    if run.targets and run.results:
+        lines.append("## Matrix")
+        lines.append("")
+        lines.append("| Test Case | " + " | ".join(t.label for t in run.targets) + " |")
+        lines.append("| --- | " + " | ".join("---" for _ in run.targets) + " |")
+        row_order: List[str] = []
+        row_map: Dict[str, Dict[str, EvalCaseResult]] = {}
+        row_names: Dict[str, str] = {}
+        for cell in run.results:
+            if cell.case_id not in row_map:
+                row_map[cell.case_id] = {}
+                row_names[cell.case_id] = cell.case_name
+                row_order.append(cell.case_id)
+            row_map[cell.case_id][cell.target_id] = cell
+        for cid in row_order:
+            formatted = []
+            for t in run.targets:
+                c = row_map[cid].get(t.id)
+                if c is None:
+                    formatted.append("—")
+                else:
+                    tag = "PASS" if c.passed else "FAIL"
+                    formatted.append(f"{tag} {round(c.score * 100)}% ({c.total_context_tokens}t)")
+            lines.append(f"| {row_names[cid]} | " + " | ".join(formatted) + " |")
+        lines.append("")
+    return "\n".join(lines)
+
