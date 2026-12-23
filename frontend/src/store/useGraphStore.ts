@@ -16,15 +16,20 @@ import type {
   BranchSummary,
   CompileResult,
   DiffResponse,
+  EvalAssertion,
   EvalRun,
   EvalRunCompareResponse,
   EvalRunListResponse,
   EvalRunSummary,
+  EvalRegressionGateResponse,
   EvalSuite,
   EvalSuiteCreateRequest,
   EvalSuiteListResponse,
+  EvalSuiteStatsResponse,
   EvalSuiteUpdateRequest,
+  EvalSuiteValidationResponse,
   EvalTarget,
+  EvalTestCase,
   GraphSnapshot,
   InferenceMode,
   LLMMetrics,
@@ -230,6 +235,11 @@ export interface GraphState {
   deleteEvalRun: (runId: string) => Promise<boolean>;
   compareEvalRuns: (baselineRunId: string, candidateRunId: string) => Promise<void>;
   clearEvalComparison: () => void;
+  evalValidation: EvalSuiteValidationResponse | null;
+  evalSuiteStats: EvalSuiteStatsResponse | null;
+  duplicateEvalSuite: (suiteId: string, newName?: string) => Promise<EvalSuite | null>;
+  validateEvalSuiteDraft: (name: string, cases: EvalTestCase[]) => Promise<EvalSuiteValidationResponse | null>;
+  fetchEvalSuiteStats: (suiteId: string) => Promise<void>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -481,6 +491,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   isEvalLoading: false,
   isEvalRunning: false,
   evalError: null,
+  evalValidation: null,
+  evalSuiteStats: null,
 
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
@@ -2215,5 +2227,68 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     }
   },
 
-  clearEvalComparison: () => set({ evalComparison: null }),
+  clearEvalComparison: () => set({ evalComparison: null, evalGateResult: null }),
+
+  duplicateEvalSuite: async (suiteId, newName) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_name: newName ?? null }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const cloned = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: [cloned, ...state.evalSuites],
+        selectedEvalSuiteId: cloned.suite_id,
+        isEvalLoading: false,
+      }));
+      return cloned;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to duplicate eval suite',
+      });
+      return null;
+    }
+  },
+
+  validateEvalSuiteDraft: async (name, cases) => {
+    set({ evalError: null });
+    try {
+      const sanitizedCases: EvalTestCase[] = cases.map((c) => ({
+        ...c,
+        assertions: c.assertions.map((a: EvalAssertion) => ({ ...a })),
+      }));
+      const res = await fetch('/api/evals/suites/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, cases: sanitizedCases }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const report = (await res.json()) as EvalSuiteValidationResponse;
+      set({ evalValidation: report });
+      return report;
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to validate eval suite',
+      });
+      return null;
+    }
+  },
+
+  fetchEvalSuiteStats: async (suiteId) => {
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}/stats`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const stats = (await res.json()) as EvalSuiteStatsResponse;
+      set({ evalSuiteStats: stats });
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to fetch suite stats',
+      });
+    }
+  },
+
 }));
