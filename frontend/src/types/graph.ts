@@ -390,6 +390,7 @@ export interface EvalAssertion {
   value?: string | null;
   threshold?: number | null;
   weight: number;
+  case_sensitive?: boolean;
 }
 
 export interface EvalTestCase {
@@ -523,6 +524,9 @@ export interface EvalRun {
 export interface EvalRunListResponse {
   workspace_id: string;
   runs: EvalRunSummary[];
+  total_count?: number;
+  limit?: number;
+  offset?: number;
 }
 
 export interface EvalRegressionItem {
@@ -553,4 +557,56 @@ export interface EvalRunCompareResponse {
   removed_count: number;
   items: EvalRegressionItem[];
   summary_text: string;
+}
+
+export interface EvalValidationIssue {
+  severity: 'error' | 'warning';
+  case_id?: string | null;
+  assertion_id?: string | null;
+  message: string;
+}
+
+export interface EvalSuiteValidationResponse {
+  valid: boolean;
+  issues: EvalValidationIssue[];
+}
+
+export interface EvalAssertionStats {
+  assertion_id: string;
+  label: string;
+  type: AssertionType;
+  total_checks: number;
+  passed_checks: number;
+  pass_rate: number;
+  avg_score: number;
+}
+
+export interface EvalCaseSummary {
+  case_id: string;
+  case_name: string;
+  total_runs: number;
+  passed_count: number;
+  pass_rate: number;
+  avg_score: number;
+  min_score: number;
+  max_score: number;
+  is_flaky: boolean;
+}
+
+export interface EvalSuiteStatsResponse {
+  suite_id: string;
+  suite_name: string;
+  total_runs: number;
+  overall_pass_rate: number;
+  overall_avg_score: number;
+  case_summaries: EvalCaseSummary[];
+  assertion_stats: EvalAssertionStats[];
+}
+
+export interface EvalRegressionGateResponse {
+  passed: boolean;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  reasons: string[];
+  comparison: EvalRunCompareResponse;
 }
