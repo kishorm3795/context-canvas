@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Gauge,
   Database,
+  FlaskConical,
   History,
   Save,
   GitBranch,
@@ -28,6 +29,10 @@ export const HeaderBar: React.FC = () => {
   const snapshots = useGraphStore((s) => s.snapshots);
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
   const setLedgerOpen = useGraphStore((s) => s.setLedgerOpen);
+  const isEvalOpen = useGraphStore((s) => s.isEvalOpen);
+  const setEvalOpen = useGraphStore((s) => s.setEvalOpen);
+  const evalSuites = useGraphStore((s) => s.evalSuites);
+  const activeEvalRun = useGraphStore((s) => s.activeEvalRun);
   const isTimelineOpen = useGraphStore((s) => s.isTimelineOpen);
   const setTimelineOpen = useGraphStore((s) => s.setTimelineOpen);
   const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
@@ -74,7 +79,7 @@ export const HeaderBar: React.FC = () => {
                 LOOM
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                ContextGraph v0.4
+                ContextGraph v0.5
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-sans hidden sm:block">
@@ -199,6 +204,30 @@ export const HeaderBar: React.FC = () => {
           <span className="hidden md:inline">Timeline</span>
           {isTimeTraveling && (
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 motion-safe:animate-pulse" />
+          )}
+        </button>
+
+        <button
+          onClick={() => setEvalOpen(!isEvalOpen)}
+          title="Toggle Automated Eval & Regression Suite"
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+            isEvalOpen
+              ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+              : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-white/10'
+          }`}
+        >
+          <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden md:inline">Evals</span>
+          {activeEvalRun ? (
+            <span className="text-[10px] px-1 rounded bg-emerald-500/20 text-emerald-300 tabular-nums">
+              {Math.round(activeEvalRun.overall_pass_rate * 100)}%
+            </span>
+          ) : (
+            evalSuites.length > 0 && (
+              <span className="text-[10px] px-1 rounded bg-emerald-500/15 text-emerald-300">
+                {evalSuites.length}
+              </span>
+            )
           )}
         </button>
 

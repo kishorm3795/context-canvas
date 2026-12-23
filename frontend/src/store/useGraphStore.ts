@@ -16,6 +16,20 @@ import type {
   BranchSummary,
   CompileResult,
   DiffResponse,
+  EvalAssertion,
+  EvalRun,
+  EvalRunCompareResponse,
+  EvalRunListResponse,
+  EvalRunSummary,
+  EvalRegressionGateResponse,
+  EvalSuite,
+  EvalSuiteCreateRequest,
+  EvalSuiteListResponse,
+  EvalSuiteStatsResponse,
+  EvalSuiteUpdateRequest,
+  EvalSuiteValidationResponse,
+  EvalTarget,
+  EvalTestCase,
   GraphSnapshot,
   InferenceMode,
   LLMMetrics,
@@ -145,6 +159,7 @@ export interface GraphState {
   syncAndDiffNode: (nodeId: string, forceSyncUpstream?: boolean) => Promise<void>;
   swapDiffBranches: (nodeId: string) => Promise<void>;
   spawnDiffNodeFromSnapshot: (diff: SnapshotDiffResponse, baseText: string, targetText: string) => void;
+  spawnDiffNodeFromEval: (caseName: string, cellA: { label: string; output: string }, cellB: { label: string; output: string }) => Promise<void>;
 
   // Phase 2: SQLite Snapshot Ledger Actions
   setLedgerOpen: (open: boolean) => void;
@@ -192,6 +207,48 @@ export interface GraphState {
   checkoutBranch: (branchName: string) => Promise<void>;
   renameBranch: (oldName: string, newName: string) => Promise<boolean>;
   deleteBranch: (branchName: string) => Promise<boolean>;
+
+  // Phase 5: Automated Eval & Regression Suite State & Actions
+  isEvalOpen: boolean;
+  evalSuites: EvalSuite[];
+  selectedEvalSuiteId: string | null;
+  evalRuns: EvalRunSummary[];
+  activeEvalRun: EvalRun | null;
+  evalComparison: EvalRunCompareResponse | null;
+  isEvalLoading: boolean;
+  isEvalRunning: boolean;
+  evalError: string | null;
+  setEvalOpen: (open: boolean) => void;
+  selectEvalSuite: (suiteId: string | null) => void;
+  fetchEvalSuites: () => Promise<void>;
+  createEvalSuite: (payload: EvalSuiteCreateRequest) => Promise<EvalSuite | null>;
+  updateEvalSuite: (suiteId: string, payload: EvalSuiteUpdateRequest) => Promise<EvalSuite | null>;
+  deleteEvalSuite: (suiteId: string) => Promise<boolean>;
+  runEvalSuite: (params: {
+    suiteId: string;
+    targets: EvalTarget[];
+    baselineRunId?: string | null;
+    model?: string | null;
+  }) => Promise<EvalRun | null>;
+  fetchEvalRuns: (suiteId?: string | null) => Promise<void>;
+  loadEvalRun: (runId: string) => Promise<void>;
+  deleteEvalRun: (runId: string) => Promise<boolean>;
+  compareEvalRuns: (baselineRunId: string, candidateRunId: string) => Promise<void>;
+  clearEvalComparison: () => void;
+  evalValidation: EvalSuiteValidationResponse | null;
+  evalSuiteStats: EvalSuiteStatsResponse | null;
+  evalGateResult: EvalRegressionGateResponse | null;
+  duplicateEvalSuite: (suiteId: string, newName?: string) => Promise<EvalSuite | null>;
+  validateEvalSuiteDraft: (name: string, cases: EvalTestCase[]) => Promise<EvalSuiteValidationResponse | null>;
+  fetchEvalSuiteStats: (suiteId: string) => Promise<void>;
+  exportEvalRun: (runId: string, format: 'csv' | 'markdown') => Promise<string | null>;
+  evaluateRegressionGate: (params: {
+    baselineRunId: string;
+    candidateRunId: string;
+    maxRegressed?: number;
+    minPassRate?: number;
+    minAvgScore?: number;
+  }) => Promise<EvalRegressionGateResponse | null>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -433,6 +490,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   isPlayingTimeline: false,
   playbackSpeed: 1,
   liveWorkingBuffer: null,
+
+  isEvalOpen: false,
+  evalSuites: [],
+  selectedEvalSuiteId: null,
+  evalRuns: [],
+  activeEvalRun: null,
+  evalComparison: null,
+  isEvalLoading: false,
+  isEvalRunning: false,
+  evalError: null,
+  evalValidation: null,
+  evalSuiteStats: null,
+  evalGateResult: null,
 
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
@@ -896,8 +966,36 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     }));
   },
 
+  spawnDiffNodeFromEval: async (caseName, cellA, cellB) => {
+    const diffId = makeNodeId('node_diff_eval');
+    const newNode: Node = {
+      id: diffId,
+      type: 'diff_fork',
+      position: { x: 960, y: 260 },
+      data: {
+        title: `Eval Diff: ${caseName}`,
+        branch_a_label: cellA.label,
+        branch_b_label: cellB.label,
+        branch_a_output: cellA.output,
+        branch_b_output: cellB.output,
+        compare_mode: 'output',
+        diff_mode: 'word',
+      },
+    };
+
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: diffId,
+      isDirty: true,
+    }));
+    await get().syncAndDiffNode(diffId, false);
+  },
+
   setLedgerOpen: (open) => {
-    set({ isLedgerOpen: open });
+    set((state) => ({
+      isLedgerOpen: open,
+      isEvalOpen: open ? false : state.isEvalOpen,
+    }));
     if (open) {
       void get().fetchSnapshots();
       void get().fetchTimeline(get().timelineBranchFilter);
@@ -1705,7 +1803,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (!timeTravelSnapshotId) return;
     const targetNodes = liveWorkingBuffer ? liveWorkingBuffer.nodes : nodes;
     const targetEdges = liveWorkingBuffer ? liveWorkingBuffer.edges : edges;
-    set({ isLedgerLoading: true, ledgerError: null, isLedgerOpen: true });
+    set({ isLedgerLoading: true, ledgerError: null, isLedgerOpen: true, isEvalOpen: false });
     try {
       const res = await fetch('/api/snapshots/diff', {
         method: 'POST',
@@ -1866,6 +1964,391 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         ledgerError: err instanceof Error ? err.message : 'Failed to delete branch',
       });
       return false;
+    }
+  },
+
+  // --- Phase 5: Automated Eval & Regression Suite Actions ---
+
+  setEvalOpen: (open) => {
+    set((state) => ({
+      isEvalOpen: open,
+      isLedgerOpen: open ? false : state.isLedgerOpen,
+    }));
+    if (open) {
+      void get().fetchEvalSuites();
+      void get().fetchEvalRuns();
+    }
+  },
+
+  selectEvalSuite: (suiteId) => set({ selectedEvalSuiteId: suiteId }),
+
+  fetchEvalSuites: async () => {
+    const { workspaceId, selectedEvalSuiteId } = get();
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      const res = await fetch(`/api/evals/suites?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as EvalSuiteListResponse;
+      const stillExists =
+        selectedEvalSuiteId &&
+        data.suites.some((s) => s.suite_id === selectedEvalSuiteId);
+      set({
+        evalSuites: data.suites,
+        selectedEvalSuiteId: stillExists
+          ? selectedEvalSuiteId
+          : data.suites[0]?.suite_id ?? null,
+        isEvalLoading: false,
+      });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to load eval suites',
+      });
+    }
+  },
+
+  createEvalSuite: async (payload) => {
+    const { workspaceId } = get();
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/suites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          workspace_id: payload.workspace_id || workspaceId,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const created = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: [created, ...state.evalSuites.filter((s) => s.suite_id !== created.suite_id)],
+        selectedEvalSuiteId: created.suite_id,
+        isEvalLoading: false,
+      }));
+      return created;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to create eval suite',
+      });
+      return null;
+    }
+  },
+
+  updateEvalSuite: async (suiteId, payload) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: state.evalSuites.map((s) =>
+          s.suite_id === updated.suite_id ? updated : s
+        ),
+        isEvalLoading: false,
+      }));
+      return updated;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to update eval suite',
+      });
+      return null;
+    }
+  },
+
+  deleteEvalSuite: async (suiteId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      set((state) => {
+        const remaining = state.evalSuites.filter((s) => s.suite_id !== suiteId);
+        return {
+          evalSuites: remaining,
+          selectedEvalSuiteId:
+            state.selectedEvalSuiteId === suiteId
+              ? remaining[0]?.suite_id ?? null
+              : state.selectedEvalSuiteId,
+          isEvalLoading: false,
+        };
+      });
+      return true;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to delete eval suite',
+      });
+      return false;
+    }
+  },
+
+  runEvalSuite: async ({ suiteId, targets, baselineRunId, model }) => {
+    const { workspaceId, nodes, edges, maxContextLimit, activeBranch } = get();
+    if (!targets.length) {
+      set({ evalError: 'Select at least one target to run evaluations.' });
+      return null;
+    }
+    set({ isEvalRunning: true, evalError: null });
+    try {
+      const includesLive = targets.some((t) => t.kind === 'live_canvas');
+      const normalizedTargets = targets.map((t) =>
+        t.kind === 'live_canvas' && !t.branch_name
+          ? { ...t, branch_name: activeBranch }
+          : t
+      );
+      const res = await fetch('/api/evals/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          suite_id: suiteId,
+          targets: normalizedTargets,
+          live_nodes: includesLive ? serializeNodes(nodes) : null,
+          live_edges: includesLive ? serializeEdges(edges) : null,
+          max_context_limit: maxContextLimit,
+          model: model ?? null,
+          baseline_run_id: baselineRunId ?? null,
+        }),
+      });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
+      const run = (await res.json()) as EvalRun;
+      const summary: EvalRunSummary = {
+        run_id: run.run_id,
+        workspace_id: run.workspace_id,
+        suite_id: run.suite_id,
+        suite_name: run.suite_name,
+        baseline_run_id: run.baseline_run_id,
+        target_count: run.targets.length,
+        overall_pass_rate: run.overall_pass_rate,
+        overall_avg_score: run.overall_avg_score,
+        passed_count: run.passed_count,
+        failed_count: run.failed_count,
+        total_cells: run.total_cells,
+        inference_mode: run.inference_mode,
+        created_at: run.created_at,
+      };
+      set((state) => ({
+        activeEvalRun: run,
+        evalRuns: [summary, ...state.evalRuns.filter((r) => r.run_id !== run.run_id)],
+        activeInferenceMode: run.inference_mode,
+        isEvalRunning: false,
+      }));
+      if (baselineRunId) {
+        await get().compareEvalRuns(baselineRunId, run.run_id);
+      }
+      return run;
+    } catch (err) {
+      set({
+        isEvalRunning: false,
+        evalError: err instanceof Error ? err.message : 'Eval run failed',
+      });
+      return null;
+    }
+  },
+
+  fetchEvalRuns: async (suiteId) => {
+    const { workspaceId } = get();
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      if (suiteId) params.set('suite_id', suiteId);
+      const res = await fetch(`/api/evals/runs?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as EvalRunListResponse;
+      set({ evalRuns: data.runs });
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to load eval run history',
+      });
+    }
+  },
+
+  loadEvalRun: async (runId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/runs/${runId}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const run = (await res.json()) as EvalRun;
+      set({ activeEvalRun: run, isEvalLoading: false });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to load eval run',
+      });
+    }
+  },
+
+  deleteEvalRun: async (runId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/runs/${runId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      set((state) => ({
+        evalRuns: state.evalRuns.filter((r) => r.run_id !== runId),
+        activeEvalRun:
+          state.activeEvalRun?.run_id === runId ? null : state.activeEvalRun,
+        evalComparison:
+          state.evalComparison?.baseline_run_id === runId ||
+          state.evalComparison?.candidate_run_id === runId
+            ? null
+            : state.evalComparison,
+        isEvalLoading: false,
+      }));
+      return true;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to delete eval run',
+      });
+      return false;
+    }
+  },
+
+  compareEvalRuns: async (baselineRunId, candidateRunId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseline_run_id: baselineRunId,
+          candidate_run_id: candidateRunId,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const comparison = (await res.json()) as EvalRunCompareResponse;
+      set({ evalComparison: comparison, isEvalLoading: false });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to compare eval runs',
+      });
+    }
+  },
+
+  clearEvalComparison: () => set({ evalComparison: null, evalGateResult: null }),
+
+  duplicateEvalSuite: async (suiteId, newName) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_name: newName ?? null }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const cloned = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: [cloned, ...state.evalSuites],
+        selectedEvalSuiteId: cloned.suite_id,
+        isEvalLoading: false,
+      }));
+      return cloned;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to duplicate eval suite',
+      });
+      return null;
+    }
+  },
+
+  validateEvalSuiteDraft: async (name, cases) => {
+    set({ evalError: null });
+    try {
+      const sanitizedCases: EvalTestCase[] = cases.map((c) => ({
+        ...c,
+        assertions: c.assertions.map((a: EvalAssertion) => ({ ...a })),
+      }));
+      const res = await fetch('/api/evals/suites/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, cases: sanitizedCases }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const report = (await res.json()) as EvalSuiteValidationResponse;
+      set({ evalValidation: report });
+      return report;
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to validate eval suite',
+      });
+      return null;
+    }
+  },
+
+  fetchEvalSuiteStats: async (suiteId) => {
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}/stats`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const stats = (await res.json()) as EvalSuiteStatsResponse;
+      set({ evalSuiteStats: stats });
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to fetch suite stats',
+      });
+    }
+  },
+
+  exportEvalRun: async (runId, format) => {
+    try {
+      const params = new URLSearchParams({ format });
+      const res = await fetch(`/api/evals/runs/${runId}/export?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : `Failed to export eval run (${format})`,
+      });
+      return null;
+    }
+  },
+
+  evaluateRegressionGate: async ({
+    baselineRunId,
+    candidateRunId,
+    maxRegressed = 0,
+    minPassRate = 0,
+    minAvgScore = 0,
+  }) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/compare/gate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseline_run_id: baselineRunId,
+          candidate_run_id: candidateRunId,
+          max_regressed: maxRegressed,
+          min_pass_rate: minPassRate,
+          min_avg_score: minAvgScore,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const gate = (await res.json()) as EvalRegressionGateResponse;
+      set({
+        evalGateResult: gate,
+        evalComparison: gate.comparison,
+        isEvalLoading: false,
+      });
+      return gate;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to evaluate regression gate',
+      });
+      return null;
     }
   },
 }));

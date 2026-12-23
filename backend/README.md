@@ -1,8 +1,8 @@
 # Loom Backend Services
 FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite snapshot ledger, live Ollama streaming with automatic fallback, and leave-one-out attribution service.
 
-## Endpoints (Phase 4)
-- `GET /api/health` — Service readiness (`version: "0.4.0"`) and active feature list (`dag_compiler`, `diff_fork`, `sqlite_ledger`, `ollama_streaming`, `leave_one_out_attribution`, `attention_heatmaps`, `time_travel_scrubber`, `branch_lineage`)
+## Endpoints (Phase 5)
+- `GET /api/health` — Service readiness (`version: "0.5.0"`) and active feature list (`dag_compiler`, `diff_fork`, `sqlite_ledger`, `ollama_streaming`, `leave_one_out_attribution`, `attention_heatmaps`, `time_travel_scrubber`, `branch_lineage`, `eval_suite`, `regression_matrix`)
 - `GET /api/models` — Available local model options
 - `GET /api/sample-graph` — Canonical Loom seed snapshot (`snap_004`)
 - `POST /api/compile` — Topological DAG compiler with per-branch `branch_compilations` and optional `target_id`
@@ -19,6 +19,21 @@ FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite sna
 - `POST /api/branches/checkout` — Set the workspace's active branch and return its head `GraphSnapshot`
 - `POST /api/branches/rename` — Rename a non-`main` branch across all snapshots and active workspace state
 - `DELETE /api/branches` — Delete all snapshots on a non-`main` branch (`workspace_id`, `branch_name` query params), falling back active branch to `main`
+- `GET /api/evals/suites` — List persisted eval suites (seeded with `suite_rbi_baseline`)
+- `POST /api/evals/suites` — Create a new eval suite with test cases and weighted assertions (supports `case_sensitive` on `contains`, `not_contains`, and `regex`)
+- `POST /api/evals/suites/validate` — Pre-flight validate suite drafts (duplicate IDs, invalid regex, negative bounds, missing reference outputs)
+- `POST /api/evals/suites/{suite_id}/duplicate` — Duplicate an existing eval suite under a new ID
+- `GET /api/evals/suites/{suite_id}/stats` — Aggregate per-case pass rates, flakiness flags, and assertion pass rates across saved runs
+- `GET /api/evals/suites/{suite_id}` — Fetch a single eval suite
+- `PUT /api/evals/suites/{suite_id}` — Update eval suite metadata, cases, or assertions
+- `DELETE /api/evals/suites/{suite_id}` — Delete an eval suite
+- `POST /api/evals/run` — Execute a suite across `live_canvas`, `snapshot`, and/or `branch_head` targets and persist the scoring matrix run
+- `GET /api/evals/runs` — List paginated eval run summaries (`suite_id`, `limit`, `offset`, `total_count`)
+- `GET /api/evals/runs/{run_id}` — Fetch full eval run payload including matrix cells and assertion breakdowns
+- `GET /api/evals/runs/{run_id}/export` — Download a run as RFC-4180 CSV (`format=csv`, formula-injection safe) or Markdown (`format=markdown`)
+- `DELETE /api/evals/runs/{run_id}` — Delete a persisted eval run
+- `POST /api/evals/compare` — Compare baseline vs. candidate eval runs and report `regressed`/`improved`/`unchanged`/`new`/`removed` items
+- `POST /api/evals/compare/gate` — Evaluate CI regression gate thresholds (`max_regressed`, `min_pass_rate`, `min_avg_score`)
 
 ## Environment Variables
 - `LOOM_DB_PATH` — Optional path to the SQLite ledger database (default: `backend/data/loom_ledger.db`)

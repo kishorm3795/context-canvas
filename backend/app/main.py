@@ -7,10 +7,20 @@ from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from app.attribution import compute_leave_one_out_attribution
 from app.diff_engine import compute_snapshot_diff, compute_text_diff
+from app.eval_engine import (
+    build_default_eval_suite,
+    compare_eval_runs,
+    compute_eval_suite_stats,
+    compute_regression_gate,
+    render_eval_run_csv,
+    render_eval_run_markdown,
+    run_eval_matrix,
+    validate_eval_suite,
+)
 from app.graph_compiler import DAGCompiler, estimate_token_count
 from app.inference import (
     get_ollama_base_url,
@@ -31,6 +41,21 @@ from app.schemas import (
     CompileResponse,
     DiffRequest,
     DiffResponse,
+    EvalRegressionGateRequest,
+    EvalRegressionGateResponse,
+    EvalRun,
+    EvalRunCompareRequest,
+    EvalRunCompareResponse,
+    EvalRunListResponse,
+    EvalRunRequest,
+    EvalSuite,
+    EvalSuiteCreateRequest,
+    EvalSuiteDuplicateRequest,
+    EvalSuiteListResponse,
+    EvalSuiteStatsResponse,
+    EvalSuiteUpdateRequest,
+    EvalSuiteValidationResponse,
+    EvalTarget,
     GraphSnapshot,
     InferenceStreamRequest,
     NodeType,
@@ -148,6 +173,7 @@ async def _ensure_ledger(target_app: FastAPI) -> SQLiteLedger:
         ledger = SQLiteLedger()
         await ledger.init_db()
         await ledger.seed_if_empty(build_sample_graph())
+        await ledger.seed_eval_suite_if_empty(build_default_eval_suite())
         target_app.state.ledger = ledger
     return ledger
 
@@ -195,7 +221,7 @@ async def get_ollama_client(request: Request) -> httpx.AsyncClient:
 app = FastAPI(
     title="Loom / ContextGraph Engine",
     description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan,
 )
 
@@ -215,7 +241,7 @@ async def health_check() -> Dict[str, Any]:
         "status": "healthy",
         "service": "loom-context-engine",
         "timestamp": time.time(),
-        "version": "0.4.0",
+        "version": "0.5.0",
         "features": [
             "dag_compiler",
             "diff_fork",
@@ -225,6 +251,8 @@ async def health_check() -> Dict[str, Any]:
             "attention_heatmaps",
             "time_travel_scrubber",
             "branch_lineage",
+            "eval_suite",
+            "regression_matrix",
         ],
     }
 
@@ -592,4 +620,298 @@ async def run_attribution(
         model=model,
         temperature=temperature,
         top_p=top_p,
+    )
+
+
+# --- Phase 5: Automated Eval & Regression Suite Endpoints ---
+
+
+@app.get("/api/evals/suites", response_model=EvalSuiteListResponse)
+async def list_eval_suites(
+    workspace_id: str = Query(default="ws_01"),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuiteListResponse:
+    return await ledger.list_eval_suites(workspace_id=workspace_id)
+
+
+@app.post("/api/evals/suites", response_model=EvalSuite)
+async def create_eval_suite(
+    request: EvalSuiteCreateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    try:
+        return await ledger.create_eval_suite(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/evals/suites/{suite_id}", response_model=EvalSuite)
+async def get_eval_suite(
+    suite_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    suite = await ledger.get_eval_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return suite
+
+
+@app.put("/api/evals/suites/{suite_id}", response_model=EvalSuite)
+async def update_eval_suite(
+    suite_id: str,
+    request: EvalSuiteUpdateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    try:
+        updated = await ledger.update_eval_suite(suite_id, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return updated
+
+
+@app.delete("/api/evals/suites/{suite_id}")
+async def delete_eval_suite(
+    suite_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> Dict[str, Any]:
+    deleted = await ledger.delete_eval_suite(suite_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return {"deleted": True, "suite_id": suite_id}
+
+
+@app.post("/api/evals/suites/validate", response_model=EvalSuiteValidationResponse)
+async def validate_eval_suite_draft(
+    request: EvalSuiteCreateRequest,
+) -> EvalSuiteValidationResponse:
+    return validate_eval_suite(name=request.name, cases=request.cases)
+
+
+@app.post("/api/evals/suites/{suite_id}/duplicate", response_model=EvalSuite)
+async def duplicate_eval_suite(
+    suite_id: str,
+    request: EvalSuiteDuplicateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    cloned = await ledger.duplicate_eval_suite(
+        suite_id=suite_id,
+        new_name=request.new_name,
+        workspace_id=request.workspace_id,
+    )
+    if cloned is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return cloned
+
+
+@app.get("/api/evals/suites/{suite_id}/stats", response_model=EvalSuiteStatsResponse)
+async def get_eval_suite_stats(
+    suite_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuiteStatsResponse:
+    suite = await ledger.get_eval_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    runs = await ledger.list_full_eval_runs_for_suite(suite_id=suite_id, limit=limit)
+    return compute_eval_suite_stats(suite=suite, runs=runs)
+
+
+async def _resolve_eval_target_graph(
+    target: EvalTarget,
+    request: EvalRunRequest,
+    ledger: SQLiteLedger,
+):
+    if target.kind == "live_canvas":
+        if request.live_nodes is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target '{target.label}' requires live_nodes when kind='live_canvas'.",
+            )
+        return (
+            request.live_nodes,
+            request.live_edges or [],
+            None,
+            target.branch_name,
+        )
+
+    if target.kind == "snapshot":
+        if not target.snapshot_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target '{target.label}' requires snapshot_id when kind='snapshot'.",
+            )
+        snap = await ledger.get_snapshot(target.snapshot_id)
+        if snap is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Snapshot '{target.snapshot_id}' not found for eval target '{target.label}'.",
+            )
+        return (snap.nodes, snap.edges, snap.snapshot_id, snap.branch_name)
+
+    if not target.branch_name:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Target '{target.label}' requires branch_name when kind='branch_head'.",
+        )
+    listing = await ledger.list_snapshots(
+        workspace_id=request.workspace_id,
+        branch_name=target.branch_name,
+    )
+    if not listing.snapshots:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Branch '{target.branch_name}' has no snapshots for eval target '{target.label}'.",
+        )
+    head_snap = await ledger.get_snapshot(listing.snapshots[0].snapshot_id)
+    if head_snap is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Head snapshot for branch '{target.branch_name}' could not be loaded.",
+        )
+    return (head_snap.nodes, head_snap.edges, head_snap.snapshot_id, head_snap.branch_name)
+
+
+@app.post("/api/evals/run", response_model=EvalRun)
+async def execute_eval_suite(
+    request: EvalRunRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+    ollama_client: httpx.AsyncClient = Depends(get_ollama_client),
+) -> EvalRun:
+    suite = await ledger.get_eval_suite(request.suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{request.suite_id}' not found")
+    if not request.targets:
+        raise HTTPException(status_code=400, detail="Provide at least one eval target to run.")
+
+    target_graphs = {}
+    for target in request.targets:
+        target_graphs[target.id] = await _resolve_eval_target_graph(target, request, ledger)
+
+    eval_run = await run_eval_matrix(
+        suite=suite,
+        targets=request.targets,
+        target_graphs=target_graphs,
+        ollama_client=ollama_client,
+        workspace_id=request.workspace_id,
+        target_runner_id=request.target_runner_id,
+        max_context_limit=request.max_context_limit,
+        model_override=request.model,
+        temperature_override=request.temperature,
+        top_p_override=request.top_p,
+        baseline_run_id=request.baseline_run_id,
+    )
+    return await ledger.save_eval_run(eval_run)
+
+
+@app.get("/api/evals/runs", response_model=EvalRunListResponse)
+async def list_eval_runs(
+    workspace_id: str = Query(default="ws_01"),
+    suite_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalRunListResponse:
+    return await ledger.list_eval_runs(
+        workspace_id=workspace_id,
+        suite_id=suite_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/evals/runs/{run_id}", response_model=EvalRun)
+async def get_eval_run(
+    run_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalRun:
+    run = await ledger.get_eval_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Eval run '{run_id}' not found")
+    return run
+
+
+@app.delete("/api/evals/runs/{run_id}")
+async def delete_eval_run(
+    run_id: str,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> Dict[str, Any]:
+    deleted = await ledger.delete_eval_run(run_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Eval run '{run_id}' not found")
+    return {"deleted": True, "run_id": run_id}
+
+
+@app.post("/api/evals/compare", response_model=EvalRunCompareResponse)
+async def compare_eval_run_results(
+    request: EvalRunCompareRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalRunCompareResponse:
+    baseline = await ledger.get_eval_run(request.baseline_run_id)
+    if baseline is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Baseline eval run '{request.baseline_run_id}' not found",
+        )
+    candidate = await ledger.get_eval_run(request.candidate_run_id)
+    if candidate is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Candidate eval run '{request.candidate_run_id}' not found",
+        )
+    return compare_eval_runs(baseline=baseline, candidate=candidate)
+
+
+@app.get("/api/evals/runs/{run_id}/export")
+async def export_eval_run(
+    run_id: str,
+    format: str = Query(default="markdown"),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> PlainTextResponse:
+    run = await ledger.get_eval_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Eval run '{run_id}' not found")
+    fmt = format.strip().lower()
+    if fmt == "csv":
+        return PlainTextResponse(
+            content=render_eval_run_csv(run),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.csv"'},
+        )
+    if fmt in ("markdown", "md"):
+        return PlainTextResponse(
+            content=render_eval_run_markdown(run),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.md"'},
+        )
+    raise HTTPException(
+        status_code=400,
+        detail=f"Unsupported export format '{format}'. Use 'csv' or 'markdown'.",
+    )
+
+
+@app.post("/api/evals/compare/gate", response_model=EvalRegressionGateResponse)
+async def evaluate_regression_gate(
+    request: EvalRegressionGateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalRegressionGateResponse:
+    baseline = await ledger.get_eval_run(request.baseline_run_id)
+    if baseline is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Baseline eval run '{request.baseline_run_id}' not found",
+        )
+    candidate = await ledger.get_eval_run(request.candidate_run_id)
+    if candidate is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Candidate eval run '{request.candidate_run_id}' not found",
+        )
+    return compute_regression_gate(
+        baseline=baseline,
+        candidate=candidate,
+        max_regressed=request.max_regressed,
+        min_pass_rate=request.min_pass_rate,
+        min_avg_score=request.min_avg_score,
     )

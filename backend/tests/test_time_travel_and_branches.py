@@ -10,11 +10,11 @@ def test_timeline_lineage_and_branch_lifecycle(tmp_path, monkeypatch):
         delattr(app.state, "ledger")
 
     with TestClient(app) as client:
-        # Health check reports Phase 4 version & features
+        # Health check reports Phase 4+ version & features
         health = client.get("/api/health")
         assert health.status_code == 200
         health_body = health.json()
-        assert health_body["version"] == "0.4.0"
+        assert tuple(int(part) for part in health_body["version"].split(".")) >= (0, 4, 0)
         assert "time_travel_scrubber" in health_body["features"]
         assert "branch_lineage" in health_body["features"]
 

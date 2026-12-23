@@ -24,6 +24,7 @@ export const TimeTravelBar: React.FC = () => {
   const isTimelineOpen = useGraphStore((s) => s.isTimelineOpen);
   const setTimelineOpen = useGraphStore((s) => s.setTimelineOpen);
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
+  const isEvalOpen = useGraphStore((s) => s.isEvalOpen);
   const timelineEntries = useGraphStore((s) => s.timelineEntries);
   const branchSummaries = useGraphStore((s) => s.branchSummaries);
   const timelineBranchFilter = useGraphStore((s) => s.timelineBranchFilter);
@@ -133,8 +134,10 @@ export const TimeTravelBar: React.FC = () => {
     <section
       aria-label="Time-Travel Scrubber"
       className={`absolute top-3 z-20 transition-all duration-200 ${
-        isLedgerOpen
-          ? 'left-16 right-[418px] max-w-2xl mx-auto'
+        isLedgerOpen || isEvalOpen
+          ? isEvalOpen
+            ? 'left-16 right-[508px] max-w-2xl mx-auto'
+            : 'left-16 right-[418px] max-w-2xl mx-auto'
           : 'left-1/2 -translate-x-1/2 w-[min(700px,calc(100vw-7rem))]'
       }`}
     >

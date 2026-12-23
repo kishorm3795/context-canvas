@@ -378,3 +378,278 @@ class AttributionResponse(BaseModel):
     node_attributions: Dict[str, NodeAttributionDetail] = Field(default_factory=dict)
     edge_attributions: Dict[str, float] = Field(default_factory=dict)
     metrics: LLMMetrics = Field(default_factory=LLMMetrics)
+
+
+# --- Phase 5: Automated Eval & Regression Suite Models ---
+
+AssertionType = Literal[
+    "contains",
+    "not_contains",
+    "regex",
+    "max_tokens",
+    "min_tokens",
+    "similarity_to_reference",
+    "json_valid",
+]
+EvalTargetKind = Literal["live_canvas", "snapshot", "branch_head"]
+RegressionStatus = Literal["regressed", "improved", "unchanged", "new", "removed"]
+
+
+class EvalAssertion(BaseModel):
+    id: str
+    type: AssertionType
+    label: str = ""
+    value: Optional[str] = None
+    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    weight: float = Field(default=1.0, gt=0.0)
+    case_sensitive: bool = False
+
+
+class EvalTestCase(BaseModel):
+    id: str
+    name: str
+    prompt_override: Optional[str] = None
+    prompt_node_id: Optional[str] = None
+    reference_output: Optional[str] = None
+    assertions: List[EvalAssertion] = Field(default_factory=list)
+
+
+class EvalTarget(BaseModel):
+    id: str
+    kind: EvalTargetKind
+    label: str
+    snapshot_id: Optional[str] = None
+    branch_name: Optional[str] = None
+
+
+class EvalSuite(BaseModel):
+    suite_id: str
+    workspace_id: str = "ws_01"
+    name: str
+    description: str = ""
+    cases: List[EvalTestCase] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class EvalSuiteCreateRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    suite_id: Optional[str] = None
+    name: str
+    description: str = ""
+    cases: List[EvalTestCase] = Field(default_factory=list)
+
+
+class EvalSuiteUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    cases: Optional[List[EvalTestCase]] = None
+
+
+class EvalSuiteListResponse(BaseModel):
+    workspace_id: str
+    suites: List[EvalSuite] = Field(default_factory=list)
+
+
+class EvalAssertionResult(BaseModel):
+    assertion_id: str
+    type: AssertionType
+    label: str
+    passed: bool
+    score: float = Field(ge=0.0, le=1.0)
+    actual: str
+    expected: str
+    message: str
+    weight: float = Field(default=1.0, gt=0.0)
+
+
+class EvalCaseResult(BaseModel):
+    case_id: str
+    case_name: str
+    target_id: str
+    target_label: str
+    branch_name: Optional[str] = None
+    snapshot_id: Optional[str] = None
+    assembled_prompt: str = ""
+    output: str = ""
+    inference_mode: InferenceMode = "fallback"
+    fallback_reason: Optional[str] = None
+    total_context_tokens: int = 0
+    completion_tokens: int = 0
+    latency_ms: float = 0.0
+    passed: bool = False
+    score: float = Field(default=0.0, ge=0.0, le=1.0)
+    reference_similarity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    assertion_results: List[EvalAssertionResult] = Field(default_factory=list)
+
+
+class EvalTargetSummary(BaseModel):
+    target_id: str
+    target_label: str
+    kind: EvalTargetKind
+    snapshot_id: Optional[str] = None
+    branch_name: Optional[str] = None
+    passed_count: int = 0
+    failed_count: int = 0
+    total_cases: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_context_tokens: float = 0.0
+    avg_latency_ms: float = 0.0
+    inference_mode: InferenceMode = "fallback"
+
+
+class EvalRunRequest(BaseModel):
+    workspace_id: str = "ws_01"
+    suite_id: str
+    targets: List[EvalTarget] = Field(default_factory=list)
+    live_nodes: Optional[List[CanvasNode]] = None
+    live_edges: Optional[List[CanvasEdge]] = None
+    target_runner_id: Optional[str] = None
+    max_context_limit: int = 8192
+    model: Optional[str] = None
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    baseline_run_id: Optional[str] = None
+
+
+class EvalRunSummary(BaseModel):
+    run_id: str
+    workspace_id: str
+    suite_id: str
+    suite_name: str
+    baseline_run_id: Optional[str] = None
+    target_count: int = 0
+    overall_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    overall_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    passed_count: int = 0
+    failed_count: int = 0
+    total_cells: int = 0
+    inference_mode: InferenceMode = "fallback"
+    created_at: str
+
+
+class EvalRun(BaseModel):
+    run_id: str
+    workspace_id: str
+    suite_id: str
+    suite_name: str
+    baseline_run_id: Optional[str] = None
+    targets: List[EvalTarget] = Field(default_factory=list)
+    target_summaries: List[EvalTargetSummary] = Field(default_factory=list)
+    results: List[EvalCaseResult] = Field(default_factory=list)
+    overall_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    overall_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    passed_count: int = 0
+    failed_count: int = 0
+    total_cells: int = 0
+    inference_mode: InferenceMode = "fallback"
+    created_at: str
+
+
+class EvalRunListResponse(BaseModel):
+    workspace_id: str
+    runs: List[EvalRunSummary] = Field(default_factory=list)
+    total_count: int = 0
+    limit: int = 50
+    offset: int = 0
+
+
+class EvalRegressionItem(BaseModel):
+    case_id: str
+    case_name: str
+    target_id: str
+    target_label: str
+    status: RegressionStatus
+    baseline_score: Optional[float] = None
+    current_score: Optional[float] = None
+    score_delta: Optional[float] = None
+    baseline_passed: Optional[bool] = None
+    current_passed: Optional[bool] = None
+    token_delta: Optional[int] = None
+
+
+class EvalRunCompareRequest(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+
+
+class EvalRunCompareResponse(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+    baseline_suite_name: str
+    candidate_suite_name: str
+    score_delta: float = 0.0
+    pass_rate_delta: float = 0.0
+    regressed_count: int = 0
+    improved_count: int = 0
+    unchanged_count: int = 0
+    new_count: int = 0
+    removed_count: int = 0
+    items: List[EvalRegressionItem] = Field(default_factory=list)
+    summary_text: str = ""
+
+
+class EvalSuiteDuplicateRequest(BaseModel):
+    new_name: Optional[str] = None
+    workspace_id: Optional[str] = None
+
+
+class EvalValidationIssue(BaseModel):
+    severity: Literal["error", "warning"]
+    case_id: Optional[str] = None
+    assertion_id: Optional[str] = None
+    message: str
+
+
+class EvalSuiteValidationResponse(BaseModel):
+    valid: bool
+    issues: List[EvalValidationIssue] = Field(default_factory=list)
+
+
+class EvalAssertionStats(BaseModel):
+    assertion_id: str
+    label: str
+    type: AssertionType
+    total_checks: int = 0
+    passed_checks: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EvalCaseSummary(BaseModel):
+    case_id: str
+    case_name: str
+    total_runs: int = 0
+    passed_count: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    max_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    is_flaky: bool = False
+
+
+class EvalSuiteStatsResponse(BaseModel):
+    suite_id: str
+    suite_name: str
+    total_runs: int = 0
+    overall_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    overall_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    case_summaries: List[EvalCaseSummary] = Field(default_factory=list)
+    assertion_stats: List[EvalAssertionStats] = Field(default_factory=list)
+
+
+class EvalRegressionGateRequest(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+    max_regressed: int = Field(default=0, ge=0)
+    min_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EvalRegressionGateResponse(BaseModel):
+    passed: bool
+    baseline_run_id: str
+    candidate_run_id: str
+    reasons: List[str] = Field(default_factory=list)
+    comparison: EvalRunCompareResponse

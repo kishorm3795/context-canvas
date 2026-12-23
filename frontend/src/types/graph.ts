@@ -367,3 +367,246 @@ export interface BranchDeleteResponse {
   deleted_count: number;
   active_branch: string;
 }
+
+// --- Phase 5: Automated Eval & Regression Suite Types ---
+
+export type AssertionType =
+  | 'contains'
+  | 'not_contains'
+  | 'regex'
+  | 'max_tokens'
+  | 'min_tokens'
+  | 'similarity_to_reference'
+  | 'json_valid';
+
+export type EvalTargetKind = 'live_canvas' | 'snapshot' | 'branch_head';
+
+export type RegressionStatus = 'regressed' | 'improved' | 'unchanged' | 'new' | 'removed';
+
+export interface EvalAssertion {
+  id: string;
+  type: AssertionType;
+  label: string;
+  value?: string | null;
+  threshold?: number | null;
+  weight: number;
+  case_sensitive?: boolean;
+}
+
+export interface EvalTestCase {
+  id: string;
+  name: string;
+  prompt_override?: string | null;
+  prompt_node_id?: string | null;
+  reference_output?: string | null;
+  assertions: EvalAssertion[];
+}
+
+export interface EvalTarget {
+  id: string;
+  kind: EvalTargetKind;
+  label: string;
+  snapshot_id?: string | null;
+  branch_name?: string | null;
+}
+
+export interface EvalSuite {
+  suite_id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  cases: EvalTestCase[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalSuiteCreateRequest {
+  workspace_id?: string;
+  suite_id?: string | null;
+  name: string;
+  description?: string;
+  cases: EvalTestCase[];
+}
+
+export interface EvalSuiteUpdateRequest {
+  name?: string;
+  description?: string;
+  cases?: EvalTestCase[];
+}
+
+export interface EvalSuiteListResponse {
+  workspace_id: string;
+  suites: EvalSuite[];
+}
+
+export interface EvalAssertionResult {
+  assertion_id: string;
+  type: AssertionType;
+  label: string;
+  passed: boolean;
+  score: number;
+  actual: string;
+  expected: string;
+  message: string;
+  weight: number;
+}
+
+export interface EvalCaseResult {
+  case_id: string;
+  case_name: string;
+  target_id: string;
+  target_label: string;
+  branch_name?: string | null;
+  snapshot_id?: string | null;
+  assembled_prompt: string;
+  output: string;
+  inference_mode: InferenceMode;
+  fallback_reason?: string | null;
+  total_context_tokens: number;
+  completion_tokens: number;
+  latency_ms: number;
+  passed: boolean;
+  score: number;
+  reference_similarity?: number | null;
+  assertion_results: EvalAssertionResult[];
+}
+
+export interface EvalTargetSummary {
+  target_id: string;
+  target_label: string;
+  kind: EvalTargetKind;
+  snapshot_id?: string | null;
+  branch_name?: string | null;
+  passed_count: number;
+  failed_count: number;
+  total_cases: number;
+  pass_rate: number;
+  avg_score: number;
+  avg_context_tokens: number;
+  avg_latency_ms: number;
+  inference_mode: InferenceMode;
+}
+
+export interface EvalRunSummary {
+  run_id: string;
+  workspace_id: string;
+  suite_id: string;
+  suite_name: string;
+  baseline_run_id?: string | null;
+  target_count: number;
+  overall_pass_rate: number;
+  overall_avg_score: number;
+  passed_count: number;
+  failed_count: number;
+  total_cells: number;
+  inference_mode: InferenceMode;
+  created_at: string;
+}
+
+export interface EvalRun {
+  run_id: string;
+  workspace_id: string;
+  suite_id: string;
+  suite_name: string;
+  baseline_run_id?: string | null;
+  targets: EvalTarget[];
+  target_summaries: EvalTargetSummary[];
+  results: EvalCaseResult[];
+  overall_pass_rate: number;
+  overall_avg_score: number;
+  passed_count: number;
+  failed_count: number;
+  total_cells: number;
+  inference_mode: InferenceMode;
+  created_at: string;
+}
+
+export interface EvalRunListResponse {
+  workspace_id: string;
+  runs: EvalRunSummary[];
+  total_count?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface EvalRegressionItem {
+  case_id: string;
+  case_name: string;
+  target_id: string;
+  target_label: string;
+  status: RegressionStatus;
+  baseline_score?: number | null;
+  current_score?: number | null;
+  score_delta?: number | null;
+  baseline_passed?: boolean | null;
+  current_passed?: boolean | null;
+  token_delta?: number | null;
+}
+
+export interface EvalRunCompareResponse {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  baseline_suite_name: string;
+  candidate_suite_name: string;
+  score_delta: number;
+  pass_rate_delta: number;
+  regressed_count: number;
+  improved_count: number;
+  unchanged_count: number;
+  new_count: number;
+  removed_count: number;
+  items: EvalRegressionItem[];
+  summary_text: string;
+}
+
+export interface EvalValidationIssue {
+  severity: 'error' | 'warning';
+  case_id?: string | null;
+  assertion_id?: string | null;
+  message: string;
+}
+
+export interface EvalSuiteValidationResponse {
+  valid: boolean;
+  issues: EvalValidationIssue[];
+}
+
+export interface EvalAssertionStats {
+  assertion_id: string;
+  label: string;
+  type: AssertionType;
+  total_checks: number;
+  passed_checks: number;
+  pass_rate: number;
+  avg_score: number;
+}
+
+export interface EvalCaseSummary {
+  case_id: string;
+  case_name: string;
+  total_runs: number;
+  passed_count: number;
+  pass_rate: number;
+  avg_score: number;
+  min_score: number;
+  max_score: number;
+  is_flaky: boolean;
+}
+
+export interface EvalSuiteStatsResponse {
+  suite_id: string;
+  suite_name: string;
+  total_runs: number;
+  overall_pass_rate: number;
+  overall_avg_score: number;
+  case_summaries: EvalCaseSummary[];
+  assertion_stats: EvalAssertionStats[];
+}
+
+export interface EvalRegressionGateResponse {
+  passed: boolean;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  reasons: string[];
+  comparison: EvalRunCompareResponse;
+}

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "esbuild tests/phase3.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase3.test.mjs && esbuild tests/phase4.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase4.test.mjs && node --test /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs && rm -f /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs"
+    "test": "esbuild tests/phase3.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase3.test.mjs && esbuild tests/phase4.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase4.test.mjs && esbuild tests/phase5.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase5.test.mjs && node --test /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs /tmp/loom-phase5.test.mjs && rm -f /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs /tmp/loom-phase5.test.mjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.4.2",
