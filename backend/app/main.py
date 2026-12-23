@@ -14,7 +14,9 @@ from app.diff_engine import compute_snapshot_diff, compute_text_diff
 from app.eval_engine import (
     build_default_eval_suite,
     compare_eval_runs,
+    compute_eval_suite_stats,
     run_eval_matrix,
+    validate_eval_suite,
 )
 from app.graph_compiler import DAGCompiler, estimate_token_count
 from app.inference import (
@@ -43,8 +45,11 @@ from app.schemas import (
     EvalRunRequest,
     EvalSuite,
     EvalSuiteCreateRequest,
+    EvalSuiteDuplicateRequest,
     EvalSuiteListResponse,
+    EvalSuiteStatsResponse,
     EvalSuiteUpdateRequest,
+    EvalSuiteValidationResponse,
     EvalTarget,
     GraphSnapshot,
     InferenceStreamRequest,
@@ -672,6 +677,42 @@ async def delete_eval_suite(
     return {"deleted": True, "suite_id": suite_id}
 
 
+@app.post("/api/evals/suites/validate", response_model=EvalSuiteValidationResponse)
+async def validate_eval_suite_draft(
+    request: EvalSuiteCreateRequest,
+) -> EvalSuiteValidationResponse:
+    return validate_eval_suite(name=request.name, cases=request.cases)
+
+
+@app.post("/api/evals/suites/{suite_id}/duplicate", response_model=EvalSuite)
+async def duplicate_eval_suite(
+    suite_id: str,
+    request: EvalSuiteDuplicateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuite:
+    cloned = await ledger.duplicate_eval_suite(
+        suite_id=suite_id,
+        new_name=request.new_name,
+        workspace_id=request.workspace_id,
+    )
+    if cloned is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    return cloned
+
+
+@app.get("/api/evals/suites/{suite_id}/stats", response_model=EvalSuiteStatsResponse)
+async def get_eval_suite_stats(
+    suite_id: str,
+    limit: int = Query(default=100, ge=1, le=200),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalSuiteStatsResponse:
+    suite = await ledger.get_eval_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail=f"Eval suite '{suite_id}' not found")
+    runs = await ledger.list_full_eval_runs_for_suite(suite_id=suite_id, limit=limit)
+    return compute_eval_suite_stats(suite=suite, runs=runs)
+
+
 async def _resolve_eval_target_graph(
     target: EvalTarget,
     request: EvalRunRequest,
@@ -808,3 +849,4 @@ async def compare_eval_run_results(
             detail=f"Candidate eval run '{request.candidate_run_id}' not found",
         )
     return compare_eval_runs(baseline=baseline, candidate=candidate)
+
