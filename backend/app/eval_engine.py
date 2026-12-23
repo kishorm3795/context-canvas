@@ -938,3 +938,84 @@ def validate_eval_suite(
     has_error = any(i.severity == "error" for i in issues)
     return EvalSuiteValidationResponse(valid=not has_error, issues=issues)
 
+
+def compute_eval_suite_stats(
+    suite: EvalSuite,
+    runs: List[EvalRun],
+) -> EvalSuiteStatsResponse:
+    """Aggregate case-level stability/flakiness and assertion pass rates across saved runs."""
+    if not runs:
+        return EvalSuiteStatsResponse(
+            suite_id=suite.suite_id,
+            suite_name=suite.name,
+            total_runs=0,
+            overall_pass_rate=0.0,
+            overall_avg_score=0.0,
+            case_summaries=[],
+            assertion_stats=[],
+        )
+
+    all_cells: List[EvalCaseResult] = [r for run in runs for r in run.results]
+    total_cells = len(all_cells)
+    overall_pass_rate = (
+        round(sum(1 for c in all_cells if c.passed) / total_cells, 4) if total_cells else 0.0
+    )
+    overall_avg_score = (
+        round(sum(c.score for c in all_cells) / total_cells, 4) if total_cells else 0.0
+    )
+
+    by_case: Dict[str, List[EvalCaseResult]] = defaultdict(list)
+    by_assertion: Dict[str, List[EvalAssertionResult]] = defaultdict(list)
+
+    for cell in all_cells:
+        by_case[cell.case_id].append(cell)
+        for ar in cell.assertion_results:
+            by_assertion[ar.assertion_id].append(ar)
+
+    case_summaries: List[EvalCaseSummary] = []
+    for case_id, cells in by_case.items():
+        scores = [c.score for c in cells]
+        passed_vals = [c.passed for c in cells]
+        passed_cnt = sum(1 for p in passed_vals if p)
+        is_flaky = any(passed_vals) and not all(passed_vals)
+        case_summaries.append(
+            EvalCaseSummary(
+                case_id=case_id,
+                case_name=cells[0].case_name,
+                total_runs=len(cells),
+                passed_count=passed_cnt,
+                pass_rate=round(passed_cnt / len(cells), 4),
+                avg_score=round(sum(scores) / len(scores), 4),
+                min_score=round(min(scores), 4),
+                max_score=round(max(scores), 4),
+                is_flaky=is_flaky,
+            )
+        )
+    case_summaries.sort(key=lambda s: (s.pass_rate, s.avg_score))
+
+    assertion_stats: List[EvalAssertionStats] = []
+    for assertion_id, results in by_assertion.items():
+        passed_cnt = sum(1 for r in results if r.passed)
+        assertion_stats.append(
+            EvalAssertionStats(
+                assertion_id=assertion_id,
+                label=results[0].label,
+                type=results[0].type,
+                total_checks=len(results),
+                passed_checks=passed_cnt,
+                pass_rate=round(passed_cnt / len(results), 4),
+                avg_score=round(sum(r.score for r in results) / len(results), 4),
+            )
+        )
+    assertion_stats.sort(key=lambda a: (a.pass_rate, a.avg_score))
+
+    return EvalSuiteStatsResponse(
+        suite_id=suite.suite_id,
+        suite_name=suite.name,
+        total_runs=len(runs),
+        overall_pass_rate=overall_pass_rate,
+        overall_avg_score=overall_avg_score,
+        case_summaries=case_summaries,
+        assertion_stats=assertion_stats,
+    )
+
