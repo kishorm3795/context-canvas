@@ -402,6 +402,7 @@ class EvalAssertion(BaseModel):
     value: Optional[str] = None
     threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     weight: float = Field(default=1.0, gt=0.0)
+    case_sensitive: bool = False
 
 
 class EvalTestCase(BaseModel):
@@ -549,6 +550,9 @@ class EvalRun(BaseModel):
 class EvalRunListResponse(BaseModel):
     workspace_id: str
     runs: List[EvalRunSummary] = Field(default_factory=list)
+    total_count: int = 0
+    limit: int = 50
+    offset: int = 0
 
 
 class EvalRegressionItem(BaseModel):
