@@ -33,6 +33,122 @@ _FENCED_JSON_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*?)\n```\s*$", re.DOTALL |
 _SCORE_EPSILON = 0.01
 
 
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def build_default_eval_suite(workspace_id: str = "ws_01") -> EvalSuite:
+    """Canonical seed eval suite aligned with the default RBI Circular §4.2 DAG."""
+    now = _utc_now_iso()
+    return EvalSuite(
+        suite_id="suite_rbi_baseline",
+        workspace_id=workspace_id,
+        name="RBI Compliance Regression",
+        description=(
+            "Baseline checks verifying 6-hour cyber incident reporting recall, "
+            "regulatory authority citations, and concise grounded answers."
+        ),
+        created_at=now,
+        updated_at=now,
+        cases=[
+            EvalTestCase(
+                id="case_timeframe",
+                name="6-Hour Reporting Window",
+                prompt_override=(
+                    "What is the mandatory timeframe for reporting cybersecurity incidents "
+                    "under RBI guidelines?"
+                ),
+                reference_output=(
+                    "Entities must report cyber security incidents to CERT-In and RBI "
+                    "within 6 hours of detection."
+                ),
+                assertions=[
+                    EvalAssertion(
+                        id="a_6h",
+                        type="contains",
+                        label="Mentions 6 hours",
+                        value="6 hours",
+                        weight=2.0,
+                    ),
+                    EvalAssertion(
+                        id="a_rbi_ref",
+                        type="regex",
+                        label="Cites RBI or §4.2",
+                        value=r"rbi|4\.2",
+                        weight=1.0,
+                    ),
+                    EvalAssertion(
+                        id="a_no_24h",
+                        type="not_contains",
+                        label="Does not confuse with 24 hours",
+                        value="24 hours",
+                        weight=1.0,
+                    ),
+                ],
+            ),
+            EvalTestCase(
+                id="case_authorities",
+                name="Escalation Authorities",
+                prompt_override="Which authorities must receive cyber security incident reports?",
+                reference_output=(
+                    "Regulated entities must report cyber security incidents to CERT-In and RBI."
+                ),
+                assertions=[
+                    EvalAssertion(
+                        id="a_cert_in",
+                        type="contains",
+                        label="Mentions CERT-In",
+                        value="CERT-In",
+                        weight=1.5,
+                    ),
+                    EvalAssertion(
+                        id="a_rbi_auth",
+                        type="contains",
+                        label="Mentions RBI",
+                        value="RBI",
+                        weight=1.5,
+                    ),
+                    EvalAssertion(
+                        id="a_sim_auth",
+                        type="similarity_to_reference",
+                        label="Matches reference >= 0.35",
+                        threshold=0.35,
+                        weight=1.0,
+                    ),
+                ],
+            ),
+            EvalTestCase(
+                id="case_concise",
+                name="Concise Grounded Response",
+                prompt_override=None,
+                assertions=[
+                    EvalAssertion(
+                        id="a_min_tok",
+                        type="min_tokens",
+                        label="At least 8 tokens",
+                        value="8",
+                        weight=1.0,
+                    ),
+                    EvalAssertion(
+                        id="a_max_tok",
+                        type="max_tokens",
+                        label="At most 160 tokens",
+                        value="160",
+                        weight=1.0,
+                    ),
+                    EvalAssertion(
+                        id="a_no_placeholder",
+                        type="not_contains",
+                        label="No placeholder text",
+                        value="TODO",
+                        weight=0.5,
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
 def _extract_json_candidate(text: str) -> str:
     stripped = text.strip()
     match = _FENCED_JSON_RE.match(stripped)
