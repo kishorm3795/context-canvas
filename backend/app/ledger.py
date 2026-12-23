@@ -15,10 +15,16 @@ from app.schemas import (
     BranchSummary,
     CanvasEdge,
     CanvasNode,
+    EvalCaseResult,
+    EvalRun,
+    EvalRunListResponse,
+    EvalRunSummary,
     EvalSuite,
     EvalSuiteCreateRequest,
     EvalSuiteListResponse,
     EvalSuiteUpdateRequest,
+    EvalTarget,
+    EvalTargetSummary,
     EvalTestCase,
     GraphSnapshot,
     SnapshotCreateRequest,
@@ -104,6 +110,30 @@ class SQLiteLedger:
 
                 CREATE INDEX IF NOT EXISTS idx_eval_suites_ws
                     ON eval_suites(workspace_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS eval_runs (
+                    run_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    suite_id TEXT NOT NULL,
+                    suite_name TEXT NOT NULL,
+                    baseline_run_id TEXT NULL,
+                    targets_json TEXT NOT NULL DEFAULT '[]',
+                    target_summaries_json TEXT NOT NULL DEFAULT '[]',
+                    results_json TEXT NOT NULL DEFAULT '[]',
+                    overall_pass_rate REAL NOT NULL DEFAULT 0.0,
+                    overall_avg_score REAL NOT NULL DEFAULT 0.0,
+                    passed_count INTEGER NOT NULL DEFAULT 0,
+                    failed_count INTEGER NOT NULL DEFAULT 0,
+                    total_cells INTEGER NOT NULL DEFAULT 0,
+                    inference_mode TEXT NOT NULL DEFAULT 'fallback',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_eval_runs_ws_ts
+                    ON eval_runs(workspace_id, created_at DESC);
+
+                CREATE INDEX IF NOT EXISTS idx_eval_runs_suite
+                    ON eval_runs(workspace_id, suite_id);
                 """
             )
             conn.commit()
@@ -799,3 +829,141 @@ class SQLiteLedger:
     async def delete_eval_suite(self, suite_id: str) -> bool:
         return await asyncio.to_thread(self._delete_eval_suite_sync, suite_id)
 
+    def _row_to_eval_run(self, row: sqlite3.Row) -> EvalRun:
+        return EvalRun(
+            run_id=row["run_id"],
+            workspace_id=row["workspace_id"],
+            suite_id=row["suite_id"],
+            suite_name=row["suite_name"],
+            baseline_run_id=row["baseline_run_id"],
+            targets=[EvalTarget(**t) for t in json.loads(row["targets_json"] or "[]")],
+            target_summaries=[
+                EvalTargetSummary(**s) for s in json.loads(row["target_summaries_json"] or "[]")
+            ],
+            results=[EvalCaseResult(**r) for r in json.loads(row["results_json"] or "[]")],
+            overall_pass_rate=float(row["overall_pass_rate"]),
+            overall_avg_score=float(row["overall_avg_score"]),
+            passed_count=int(row["passed_count"]),
+            failed_count=int(row["failed_count"]),
+            total_cells=int(row["total_cells"]),
+            inference_mode=row["inference_mode"],
+            created_at=row["created_at"],
+        )
+
+    def _save_eval_run_sync(self, run: EvalRun) -> EvalRun:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO eval_runs (
+                    run_id, workspace_id, suite_id, suite_name, baseline_run_id,
+                    targets_json, target_summaries_json, results_json,
+                    overall_pass_rate, overall_avg_score,
+                    passed_count, failed_count, total_cells,
+                    inference_mode, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run.run_id,
+                    run.workspace_id,
+                    run.suite_id,
+                    run.suite_name,
+                    run.baseline_run_id,
+                    json.dumps([t.model_dump() for t in run.targets]),
+                    json.dumps([s.model_dump() for s in run.target_summaries]),
+                    json.dumps([r.model_dump() for r in run.results]),
+                    run.overall_pass_rate,
+                    run.overall_avg_score,
+                    run.passed_count,
+                    run.failed_count,
+                    run.total_cells,
+                    run.inference_mode,
+                    run.created_at,
+                ),
+            )
+            conn.commit()
+        return run
+
+    async def save_eval_run(self, run: EvalRun) -> EvalRun:
+        return await asyncio.to_thread(self._save_eval_run_sync, run)
+
+    def _list_eval_runs_sync(
+        self, workspace_id: str, suite_id: Optional[str] = None
+    ) -> EvalRunListResponse:
+        with self._connect() as conn:
+            if suite_id:
+                rows = conn.execute(
+                    """
+                    SELECT run_id, workspace_id, suite_id, suite_name, baseline_run_id,
+                           targets_json, overall_pass_rate, overall_avg_score,
+                           passed_count, failed_count, total_cells,
+                           inference_mode, created_at
+                    FROM eval_runs
+                    WHERE workspace_id = ? AND suite_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    """,
+                    (workspace_id, suite_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT run_id, workspace_id, suite_id, suite_name, baseline_run_id,
+                           targets_json, overall_pass_rate, overall_avg_score,
+                           passed_count, failed_count, total_cells,
+                           inference_mode, created_at
+                    FROM eval_runs
+                    WHERE workspace_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    """,
+                    (workspace_id,),
+                ).fetchall()
+
+        summaries = [
+            EvalRunSummary(
+                run_id=r["run_id"],
+                workspace_id=r["workspace_id"],
+                suite_id=r["suite_id"],
+                suite_name=r["suite_name"],
+                baseline_run_id=r["baseline_run_id"],
+                target_count=len(json.loads(r["targets_json"] or "[]")),
+                overall_pass_rate=float(r["overall_pass_rate"]),
+                overall_avg_score=float(r["overall_avg_score"]),
+                passed_count=int(r["passed_count"]),
+                failed_count=int(r["failed_count"]),
+                total_cells=int(r["total_cells"]),
+                inference_mode=r["inference_mode"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+        return EvalRunListResponse(workspace_id=workspace_id, runs=summaries)
+
+    async def list_eval_runs(
+        self, workspace_id: str = "ws_01", suite_id: Optional[str] = None
+    ) -> EvalRunListResponse:
+        return await asyncio.to_thread(self._list_eval_runs_sync, workspace_id, suite_id)
+
+    def _get_eval_run_sync(self, run_id: str) -> Optional[EvalRun]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM eval_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._row_to_eval_run(row)
+
+    async def get_eval_run(self, run_id: str) -> Optional[EvalRun]:
+        return await asyncio.to_thread(self._get_eval_run_sync, run_id)
+
+    def _delete_eval_run_sync(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM eval_runs WHERE run_id = ?",
+                (run_id,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    async def delete_eval_run(self, run_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_eval_run_sync, run_id)
