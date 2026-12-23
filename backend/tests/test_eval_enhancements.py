@@ -193,3 +193,95 @@ def test_suite_duplicate_validate_stats_and_pagination(tmp_path, monkeypatch):
         assert len(stats["assertion_stats"]) > 0
 
 
+def test_eval_export_csv_markdown_and_regression_gate(tmp_path, monkeypatch):
+    _setup_offline_app(monkeypatch, tmp_path / "eval_enhancements_export.db")
+
+    with TestClient(app) as client:
+        seed = client.get("/api/snapshots/snap_004").json()
+        muted_nodes = [
+            {**n, "data": {**n["data"], "muted": True} if n["id"] == "node_ctx_1" else n["data"]}
+            for n in seed["nodes"]
+        ]
+        client.post(
+            "/api/snapshots",
+            json={
+                "workspace_id": "ws_01",
+                "parent_id": "snap_004",
+                "branch_name": "exp/muted",
+                "label": "Muted",
+                "nodes": muted_nodes,
+                "edges": seed["edges"],
+            },
+        )
+
+        base_run = client.post(
+            "/api/evals/run",
+            json={
+                "workspace_id": "ws_01",
+                "suite_id": "suite_rbi_baseline",
+                "targets": [{"id": "t_main", "kind": "snapshot", "label": "main", "snapshot_id": "snap_004"}],
+            },
+        ).json()
+        cand_run = client.post(
+            "/api/evals/run",
+            json={
+                "workspace_id": "ws_01",
+                "suite_id": "suite_rbi_baseline",
+                "targets": [{"id": "t_muted", "kind": "branch_head", "label": "exp/muted", "branch_name": "exp/muted"}],
+            },
+        ).json()
+
+        # CSV export parses cleanly via csv.reader
+        csv_res = client.get(f"/api/evals/runs/{base_run['run_id']}/export", params={"format": "csv"})
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers["content-type"]
+        rows = list(csv.DictReader(io.StringIO(csv_res.text)))
+        assert len(rows) == 3
+        assert rows[0]["run_id"] == base_run["run_id"]
+
+        # Markdown export includes matrix header
+        md_res = client.get(
+            f"/api/evals/runs/{base_run['run_id']}/export",
+            params={"format": "markdown"},
+        )
+        assert md_res.status_code == 200
+        assert "# Loom Eval Report" in md_res.text
+        assert "## Matrix" in md_res.text
+
+        # Unsupported format returns 400
+        bad_fmt = client.get(
+            f"/api/evals/runs/{base_run['run_id']}/export",
+            params={"format": "xml"},
+        )
+        assert bad_fmt.status_code == 400
+
+        # Regression gate fails when candidate regresses below thresholds
+        gate_fail = client.post(
+            "/api/evals/compare/gate",
+            json={
+                "baseline_run_id": base_run["run_id"],
+                "candidate_run_id": cand_run["run_id"],
+                "max_regressed": 0,
+                "min_pass_rate": 0.9,
+                "min_avg_score": 0.9,
+            },
+        )
+        assert gate_fail.status_code == 200
+        gf = gate_fail.json()
+        assert gf["passed"] is False
+        assert len(gf["reasons"]) >= 2
+
+        # Regression gate passes against itself with generous limits
+        gate_pass = client.post(
+            "/api/evals/compare/gate",
+            json={
+                "baseline_run_id": base_run["run_id"],
+                "candidate_run_id": base_run["run_id"],
+                "max_regressed": 0,
+                "min_pass_rate": 0.0,
+                "min_avg_score": 0.0,
+            },
+        )
+        assert gate_pass.status_code == 200
+        assert gate_pass.json()["passed"] is True
+        assert gate_pass.json()["reasons"] == []
