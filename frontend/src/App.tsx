@@ -22,6 +22,7 @@ import { HeaderBar } from './components/hud/HeaderBar';
 import { TimeTravelBar } from './components/hud/TimeTravelBar';
 import { CanvasToolbar } from './components/hud/CanvasToolbar';
 import { LedgerDrawer } from './components/hud/LedgerDrawer';
+import { EvalDrawer } from './components/hud/EvalDrawer';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
 
 export const App: React.FC = () => {
@@ -33,12 +34,16 @@ export const App: React.FC = () => {
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
   const fetchSnapshots = useGraphStore((s) => s.fetchSnapshots);
   const fetchTimeline = useGraphStore((s) => s.fetchTimeline);
+  const fetchEvalSuites = useGraphStore((s) => s.fetchEvalSuites);
+  const fetchEvalRuns = useGraphStore((s) => s.fetchEvalRuns);
   const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
 
   useEffect(() => {
     void fetchSnapshots();
     void fetchTimeline();
-  }, [fetchSnapshots, fetchTimeline]);
+    void fetchEvalSuites();
+    void fetchEvalRuns();
+  }, [fetchSnapshots, fetchTimeline, fetchEvalSuites, fetchEvalRuns]);
 
   const nodeTypes: NodeTypes = useMemo(
     () => ({
@@ -114,6 +119,7 @@ export const App: React.FC = () => {
         <TimeTravelBar />
         <CanvasToolbar />
         <LedgerDrawer />
+        <EvalDrawer />
         <InspectorDrawer />
       </main>
     </div>
