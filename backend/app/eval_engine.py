@@ -818,3 +818,123 @@ def compare_eval_runs(baseline: EvalRun, candidate: EvalRun) -> EvalRunCompareRe
         summary_text=summary_text,
     )
 
+
+def validate_eval_suite(
+    name: str,
+    cases: List[EvalTestCase],
+) -> EvalSuiteValidationResponse:
+    """Validate an eval suite draft for structural errors and configuration warnings."""
+    issues: List[EvalValidationIssue] = []
+
+    if not name.strip():
+        issues.append(EvalValidationIssue(severity="error", message="Suite name must not be empty."))
+
+    if not cases:
+        issues.append(EvalValidationIssue(severity="warning", message="Suite has no test cases."))
+
+    seen_case_ids = set()
+    for tc in cases:
+        if not tc.id.strip():
+            issues.append(
+                EvalValidationIssue(severity="error", message="A test case is missing an id.")
+            )
+        elif tc.id in seen_case_ids:
+            issues.append(
+                EvalValidationIssue(
+                    severity="error",
+                    case_id=tc.id,
+                    message=f"Duplicate test case id '{tc.id}'.",
+                )
+            )
+        else:
+            seen_case_ids.add(tc.id)
+
+        if not tc.name.strip():
+            issues.append(
+                EvalValidationIssue(
+                    severity="warning",
+                    case_id=tc.id,
+                    message=f"Case '{tc.id}' has an empty name.",
+                )
+            )
+
+        if not tc.assertions:
+            issues.append(
+                EvalValidationIssue(
+                    severity="warning",
+                    case_id=tc.id,
+                    message=f"Case '{tc.name or tc.id}' has no assertions (always passes).",
+                )
+            )
+
+        seen_assertion_ids = set()
+        for a in tc.assertions:
+            if a.id in seen_assertion_ids:
+                issues.append(
+                    EvalValidationIssue(
+                        severity="error",
+                        case_id=tc.id,
+                        assertion_id=a.id,
+                        message=f"Duplicate assertion id '{a.id}' in case '{tc.name or tc.id}'.",
+                    )
+                )
+            seen_assertion_ids.add(a.id)
+
+            if a.type in ("contains", "not_contains") and not (a.value or "").strip():
+                issues.append(
+                    EvalValidationIssue(
+                        severity="error",
+                        case_id=tc.id,
+                        assertion_id=a.id,
+                        message=f"{a.type} assertion '{a.label or a.id}' requires a non-empty value.",
+                    )
+                )
+            elif a.type == "regex":
+                pattern = (a.value or "").strip()
+                if not pattern:
+                    issues.append(
+                        EvalValidationIssue(
+                            severity="error",
+                            case_id=tc.id,
+                            assertion_id=a.id,
+                            message=f"regex assertion '{a.label or a.id}' requires a pattern.",
+                        )
+                    )
+                else:
+                    try:
+                        re.compile(pattern)
+                    except re.error as exc:
+                        issues.append(
+                            EvalValidationIssue(
+                                severity="error",
+                                case_id=tc.id,
+                                assertion_id=a.id,
+                                message=f"Invalid regex '{pattern}': {exc}",
+                            )
+                        )
+            elif a.type in ("max_tokens", "min_tokens"):
+                parsed = _parse_int_threshold(a.value)
+                if parsed is None or parsed < 0:
+                    issues.append(
+                        EvalValidationIssue(
+                            severity="error",
+                            case_id=tc.id,
+                            assertion_id=a.id,
+                            message=f"{a.type} assertion '{a.label or a.id}' requires a non-negative integer.",
+                        )
+                    )
+            elif a.type == "similarity_to_reference":
+                has_ref = bool((tc.reference_output or "").strip() or (a.value or "").strip())
+                if not has_ref:
+                    issues.append(
+                        EvalValidationIssue(
+                            severity="warning",
+                            case_id=tc.id,
+                            assertion_id=a.id,
+                            message=f"similarity_to_reference '{a.label or a.id}' has no reference output.",
+                        )
+                    )
+
+    has_error = any(i.severity == "error" for i in issues)
+    return EvalSuiteValidationResponse(valid=not has_error, issues=issues)
+
