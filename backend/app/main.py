@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from app.attribution import compute_leave_one_out_attribution
 from app.diff_engine import compute_snapshot_diff, compute_text_diff
@@ -15,6 +15,9 @@ from app.eval_engine import (
     build_default_eval_suite,
     compare_eval_runs,
     compute_eval_suite_stats,
+    compute_regression_gate,
+    render_eval_run_csv,
+    render_eval_run_markdown,
     run_eval_matrix,
     validate_eval_suite,
 )
@@ -38,6 +41,8 @@ from app.schemas import (
     CompileResponse,
     DiffRequest,
     DiffResponse,
+    EvalRegressionGateRequest,
+    EvalRegressionGateResponse,
     EvalRun,
     EvalRunCompareRequest,
     EvalRunCompareResponse,
@@ -804,9 +809,16 @@ async def execute_eval_suite(
 async def list_eval_runs(
     workspace_id: str = Query(default="ws_01"),
     suite_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     ledger: SQLiteLedger = Depends(get_ledger),
 ) -> EvalRunListResponse:
-    return await ledger.list_eval_runs(workspace_id=workspace_id, suite_id=suite_id)
+    return await ledger.list_eval_runs(
+        workspace_id=workspace_id,
+        suite_id=suite_id,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @app.get("/api/evals/runs/{run_id}", response_model=EvalRun)
@@ -850,3 +862,56 @@ async def compare_eval_run_results(
         )
     return compare_eval_runs(baseline=baseline, candidate=candidate)
 
+
+@app.get("/api/evals/runs/{run_id}/export")
+async def export_eval_run(
+    run_id: str,
+    format: str = Query(default="markdown"),
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> PlainTextResponse:
+    run = await ledger.get_eval_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Eval run '{run_id}' not found")
+    fmt = format.strip().lower()
+    if fmt == "csv":
+        return PlainTextResponse(
+            content=render_eval_run_csv(run),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.csv"'},
+        )
+    if fmt in ("markdown", "md"):
+        return PlainTextResponse(
+            content=render_eval_run_markdown(run),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.md"'},
+        )
+    raise HTTPException(
+        status_code=400,
+        detail=f"Unsupported export format '{format}'. Use 'csv' or 'markdown'.",
+    )
+
+
+@app.post("/api/evals/compare/gate", response_model=EvalRegressionGateResponse)
+async def evaluate_regression_gate(
+    request: EvalRegressionGateRequest,
+    ledger: SQLiteLedger = Depends(get_ledger),
+) -> EvalRegressionGateResponse:
+    baseline = await ledger.get_eval_run(request.baseline_run_id)
+    if baseline is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Baseline eval run '{request.baseline_run_id}' not found",
+        )
+    candidate = await ledger.get_eval_run(request.candidate_run_id)
+    if candidate is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Candidate eval run '{request.candidate_run_id}' not found",
+        )
+    return compute_regression_gate(
+        baseline=baseline,
+        candidate=candidate,
+        max_regressed=request.max_regressed,
+        min_pass_rate=request.min_pass_rate,
+        min_avg_score=request.min_avg_score,
+    )
