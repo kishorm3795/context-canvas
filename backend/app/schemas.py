@@ -584,3 +584,68 @@ class EvalRunCompareResponse(BaseModel):
     removed_count: int = 0
     items: List[EvalRegressionItem] = Field(default_factory=list)
     summary_text: str = ""
+
+
+class EvalSuiteDuplicateRequest(BaseModel):
+    new_name: Optional[str] = None
+    workspace_id: Optional[str] = None
+
+
+class EvalValidationIssue(BaseModel):
+    severity: Literal["error", "warning"]
+    case_id: Optional[str] = None
+    assertion_id: Optional[str] = None
+    message: str
+
+
+class EvalSuiteValidationResponse(BaseModel):
+    valid: bool
+    issues: List[EvalValidationIssue] = Field(default_factory=list)
+
+
+class EvalAssertionStats(BaseModel):
+    assertion_id: str
+    label: str
+    type: AssertionType
+    total_checks: int = 0
+    passed_checks: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EvalCaseSummary(BaseModel):
+    case_id: str
+    case_name: str
+    total_runs: int = 0
+    passed_count: int = 0
+    pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    max_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    is_flaky: bool = False
+
+
+class EvalSuiteStatsResponse(BaseModel):
+    suite_id: str
+    suite_name: str
+    total_runs: int = 0
+    overall_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    overall_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    case_summaries: List[EvalCaseSummary] = Field(default_factory=list)
+    assertion_stats: List[EvalAssertionStats] = Field(default_factory=list)
+
+
+class EvalRegressionGateRequest(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+    max_regressed: int = Field(default=0, ge=0)
+    min_pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    min_avg_score: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class EvalRegressionGateResponse(BaseModel):
+    passed: bool
+    baseline_run_id: str
+    candidate_run_id: str
+    reasons: List[str] = Field(default_factory=list)
+    comparison: EvalRunCompareResponse
