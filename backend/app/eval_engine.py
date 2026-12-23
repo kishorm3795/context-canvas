@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import uuid
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -16,14 +19,20 @@ from app.schemas import (
     CanvasNode,
     EvalAssertion,
     EvalAssertionResult,
+    EvalAssertionStats,
     EvalCaseResult,
+    EvalCaseSummary,
+    EvalRegressionGateResponse,
     EvalRegressionItem,
     EvalRun,
     EvalRunCompareResponse,
     EvalSuite,
+    EvalSuiteStatsResponse,
+    EvalSuiteValidationResponse,
     EvalTarget,
     EvalTargetSummary,
     EvalTestCase,
+    EvalValidationIssue,
     InferenceMode,
     NodeType,
     Position,
@@ -181,13 +190,17 @@ def evaluate_assertion(
 
     if a_type == "contains":
         expected = val
-        passed = bool(val) and (val.lower() in output_lower)
+        haystack = output_str if assertion.case_sensitive else output_lower
+        needle = val if assertion.case_sensitive else val.lower()
+        passed = bool(val) and (needle in haystack)
         if not val:
             msg = "Assertion value is empty."
         elif passed:
-            msg = f"Output contains '{val}'."
+            mode_note = " (case-sensitive)" if assertion.case_sensitive else ""
+            msg = f"Output contains '{val}'{mode_note}."
         else:
-            msg = f"Missing expected substring '{val}'."
+            mode_note = " (case-sensitive)" if assertion.case_sensitive else ""
+            msg = f"Missing expected substring '{val}'{mode_note}."
         return EvalAssertionResult(
             assertion_id=assertion.id,
             type=a_type,
@@ -202,13 +215,17 @@ def evaluate_assertion(
 
     if a_type == "not_contains":
         expected = f"exclude '{val}'"
-        passed = bool(val) and (val.lower() not in output_lower)
+        haystack = output_str if assertion.case_sensitive else output_lower
+        needle = val if assertion.case_sensitive else val.lower()
+        passed = bool(val) and (needle not in haystack)
         if not val:
             msg = "Assertion value is empty."
         elif passed:
-            msg = f"Output excludes '{val}'."
+            mode_note = " (case-sensitive)" if assertion.case_sensitive else ""
+            msg = f"Output excludes '{val}'{mode_note}."
         else:
-            msg = f"Output unexpectedly contains forbidden substring '{val}'."
+            mode_note = " (case-sensitive)" if assertion.case_sensitive else ""
+            msg = f"Output unexpectedly contains forbidden substring '{val}'{mode_note}."
         return EvalAssertionResult(
             assertion_id=assertion.id,
             type=a_type,
@@ -234,8 +251,10 @@ def evaluate_assertion(
                 message="Regex pattern is empty.",
                 weight=assertion.weight,
             )
+        flags = 0 if assertion.case_sensitive else re.IGNORECASE
+        flag_suffix = "" if assertion.case_sensitive else "i"
         try:
-            match = re.search(val, output_str, flags=re.IGNORECASE)
+            match = re.search(val, output_str, flags=flags)
         except re.error as exc:
             return EvalAssertionResult(
                 assertion_id=assertion.id,
@@ -250,7 +269,11 @@ def evaluate_assertion(
             )
         passed = match is not None
         actual = match.group(0) if match is not None else "no match"
-        msg = f"Matched '{actual}'." if passed else f"Pattern /{val}/i did not match."
+        msg = (
+            f"Matched '{actual}'."
+            if passed
+            else f"Pattern /{val}/{flag_suffix} did not match."
+        )
         return EvalAssertionResult(
             assertion_id=assertion.id,
             type=a_type,
@@ -794,3 +817,4 @@ def compare_eval_runs(baseline: EvalRun, candidate: EvalRun) -> EvalRunCompareRe
         items=items,
         summary_text=summary_text,
     )
+
