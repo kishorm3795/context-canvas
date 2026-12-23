@@ -15,6 +15,11 @@ from app.schemas import (
     BranchSummary,
     CanvasEdge,
     CanvasNode,
+    EvalSuite,
+    EvalSuiteCreateRequest,
+    EvalSuiteListResponse,
+    EvalSuiteUpdateRequest,
+    EvalTestCase,
     GraphSnapshot,
     SnapshotCreateRequest,
     SnapshotForkRequest,
@@ -86,6 +91,19 @@ class SQLiteLedger:
 
                 CREATE INDEX IF NOT EXISTS idx_snapshots_ws_branch
                     ON snapshots(workspace_id, branch_name);
+
+                CREATE TABLE IF NOT EXISTS eval_suites (
+                    suite_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    cases_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_eval_suites_ws
+                    ON eval_suites(workspace_id, updated_at DESC);
                 """
             )
             conn.commit()
@@ -604,3 +622,180 @@ class SQLiteLedger:
         self, workspace_id: str, branch_name: str
     ) -> BranchDeleteResponse:
         return await asyncio.to_thread(self._delete_branch_sync, workspace_id, branch_name)
+
+    # --- Phase 5: Eval Suites & Runs Persistence ---
+
+    def _row_to_eval_suite(self, row: sqlite3.Row) -> EvalSuite:
+        cases = [EvalTestCase(**c) for c in json.loads(row["cases_json"] or "[]")]
+        return EvalSuite(
+            suite_id=row["suite_id"],
+            workspace_id=row["workspace_id"],
+            name=row["name"],
+            description=row["description"] or "",
+            cases=cases,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def _seed_eval_suite_if_empty_sync(self, default_suite: EvalSuite) -> None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM eval_suites WHERE workspace_id = ?",
+                (default_suite.workspace_id,),
+            ).fetchone()
+            if row and row["cnt"] > 0:
+                return
+            conn.execute(
+                """
+                INSERT INTO eval_suites (
+                    suite_id, workspace_id, name, description,
+                    cases_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    default_suite.suite_id,
+                    default_suite.workspace_id,
+                    default_suite.name,
+                    default_suite.description,
+                    json.dumps([c.model_dump() for c in default_suite.cases]),
+                    default_suite.created_at,
+                    default_suite.updated_at,
+                ),
+            )
+            conn.commit()
+
+    async def seed_eval_suite_if_empty(self, default_suite: EvalSuite) -> None:
+        await asyncio.to_thread(self._seed_eval_suite_if_empty_sync, default_suite)
+
+    def _list_eval_suites_sync(self, workspace_id: str) -> EvalSuiteListResponse:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM eval_suites
+                WHERE workspace_id = ?
+                ORDER BY updated_at DESC, rowid DESC
+                """,
+                (workspace_id,),
+            ).fetchall()
+        return EvalSuiteListResponse(
+            workspace_id=workspace_id,
+            suites=[self._row_to_eval_suite(r) for r in rows],
+        )
+
+    async def list_eval_suites(self, workspace_id: str = "ws_01") -> EvalSuiteListResponse:
+        return await asyncio.to_thread(self._list_eval_suites_sync, workspace_id)
+
+    def _get_eval_suite_sync(self, suite_id: str) -> Optional[EvalSuite]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM eval_suites WHERE suite_id = ?",
+                (suite_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return self._row_to_eval_suite(row)
+
+    async def get_eval_suite(self, suite_id: str) -> Optional[EvalSuite]:
+        return await asyncio.to_thread(self._get_eval_suite_sync, suite_id)
+
+    def _create_eval_suite_sync(self, req: EvalSuiteCreateRequest) -> EvalSuite:
+        suite_id = (req.suite_id or "").strip() or f"suite_{uuid.uuid4().hex[:8]}"
+        name = req.name.strip()
+        if not name:
+            raise ValueError("Eval suite name must not be empty.")
+        now = _utc_now_iso()
+        cases_json = json.dumps([c.model_dump() for c in req.cases])
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO eval_suites (
+                    suite_id, workspace_id, name, description,
+                    cases_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(suite_id) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    cases_json = excluded.cases_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    suite_id,
+                    req.workspace_id,
+                    name,
+                    req.description.strip(),
+                    cases_json,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+        return EvalSuite(
+            suite_id=suite_id,
+            workspace_id=req.workspace_id,
+            name=name,
+            description=req.description.strip(),
+            cases=req.cases,
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def create_eval_suite(self, req: EvalSuiteCreateRequest) -> EvalSuite:
+        return await asyncio.to_thread(self._create_eval_suite_sync, req)
+
+    def _update_eval_suite_sync(
+        self, suite_id: str, req: EvalSuiteUpdateRequest
+    ) -> Optional[EvalSuite]:
+        existing = self._get_eval_suite_sync(suite_id)
+        if existing is None:
+            return None
+        next_name = existing.name if req.name is None else req.name.strip()
+        if not next_name:
+            raise ValueError("Eval suite name must not be empty.")
+        next_desc = existing.description if req.description is None else req.description.strip()
+        next_cases = existing.cases if req.cases is None else req.cases
+        now = _utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE eval_suites
+                SET name = ?, description = ?, cases_json = ?, updated_at = ?
+                WHERE suite_id = ?
+                """,
+                (
+                    next_name,
+                    next_desc,
+                    json.dumps([c.model_dump() for c in next_cases]),
+                    now,
+                    suite_id,
+                ),
+            )
+            conn.commit()
+        return EvalSuite(
+            suite_id=existing.suite_id,
+            workspace_id=existing.workspace_id,
+            name=next_name,
+            description=next_desc,
+            cases=next_cases,
+            created_at=existing.created_at,
+            updated_at=now,
+        )
+
+    async def update_eval_suite(
+        self, suite_id: str, req: EvalSuiteUpdateRequest
+    ) -> Optional[EvalSuite]:
+        return await asyncio.to_thread(self._update_eval_suite_sync, suite_id, req)
+
+    def _delete_eval_suite_sync(self, suite_id: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM eval_suites WHERE suite_id = ?",
+                (suite_id,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    async def delete_eval_suite(self, suite_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_eval_suite_sync, suite_id)
+
