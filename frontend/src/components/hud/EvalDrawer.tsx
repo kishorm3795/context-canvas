@@ -20,6 +20,7 @@ import {
   SplitSquareHorizontal,
   CopyPlus,
   ShieldCheck,
+  Search,
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import type {
@@ -32,6 +33,7 @@ import type {
 import {
   buildExportMarkdown,
   buildMatrixRows,
+  filterMatrixRows,
   formatAssertionRule,
   formatPassRate,
   formatScoreDelta,
@@ -94,6 +96,8 @@ export const EvalDrawer: React.FC = () => {
   const [candidateRunId, setCandidateRunId] = useState<string>('');
   const [inspectedCell, setInspectedCell] = useState<EvalCaseResult | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
+  const [matrixQuery, setMatrixQuery] = useState('');
+  const [onlyFailedRows, setOnlyFailedRows] = useState(false);
 
   // Suite builder draft state
   const [draftName, setDraftName] = useState('');
@@ -323,6 +327,10 @@ export const EvalDrawer: React.FC = () => {
   };
 
   const matrix = activeEvalRun ? buildMatrixRows(activeEvalRun) : { targets: [], rows: [] };
+  const visibleMatrixRows = filterMatrixRows(matrix.rows, {
+    query: matrixQuery,
+    onlyFailed: onlyFailedRows,
+  });
 
   return (
     <aside
@@ -508,6 +516,32 @@ export const EvalDrawer: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Matrix Search & Filter */}
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Search className="w-3 h-3 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      aria-label="Filter eval matrix cases"
+                      value={matrixQuery}
+                      onChange={(e) => setMatrixQuery(e.target.value)}
+                      placeholder="Filter cases..."
+                      className="w-full bg-slate-950/90 border border-white/10 rounded-md pl-6 pr-2 py-1 text-[10px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-400/50"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyFailedRows((prev) => !prev)}
+                    className={`px-2 py-1 rounded-md border text-[10px] font-mono transition-colors ${
+                      onlyFailedRows
+                        ? 'bg-rose-500/20 text-rose-200 border-rose-400/45'
+                        : 'bg-slate-900 text-slate-400 border-white/10 hover:text-slate-200'
+                    }`}
+                  >
+                    Only Failed
+                  </button>
+                </div>
+
                 {/* Case x Target Matrix Table */}
                 <div className="overflow-x-auto rounded-xl border border-white/10 bg-slate-950/85">
                   <table className="w-full text-[10px] font-mono border-collapse">
@@ -539,7 +573,7 @@ export const EvalDrawer: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {matrix.rows.map((row) => {
+                      {visibleMatrixRows.map((row) => {
                         const rowCells = matrix.targets
                           .map((t) => row.cells[t.id])
                           .filter(Boolean);
