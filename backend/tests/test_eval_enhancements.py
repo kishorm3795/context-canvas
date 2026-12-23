@@ -96,3 +96,100 @@ def test_case_sensitive_assertions_and_suite_validator():
     assert ok_report.issues == []
 
 
+def test_suite_duplicate_validate_stats_and_pagination(tmp_path, monkeypatch):
+    _setup_offline_app(monkeypatch, tmp_path / "eval_enhancements_stats.db")
+
+    with TestClient(app) as client:
+        # Validate endpoint returns warnings/errors without mutating DB
+        val_res = client.post(
+            "/api/evals/suites/validate",
+            json={
+                "name": "Draft Suite",
+                "cases": [
+                    {
+                        "id": "c1",
+                        "name": "Broken Regex",
+                        "assertions": [{"id": "a1", "type": "regex", "value": "(unclosed"}],
+                    }
+                ],
+            },
+        )
+        assert val_res.status_code == 200
+        assert val_res.json()["valid"] is False
+
+        # Duplicate baseline suite
+        dup_res = client.post(
+            "/api/evals/suites/suite_rbi_baseline/duplicate",
+            json={"new_name": "RBI Baseline Clone"},
+        )
+        assert dup_res.status_code == 200
+        cloned = dup_res.json()
+        assert cloned["suite_id"] != "suite_rbi_baseline"
+        assert cloned["name"] == "RBI Baseline Clone"
+        assert len(cloned["cases"]) == 3
+
+        assert client.post(
+            "/api/evals/suites/missing/duplicate",
+            json={},
+        ).status_code == 404
+
+        seed = client.get("/api/snapshots/snap_004").json()
+        muted_nodes = [
+            {**n, "data": {**n["data"], "muted": True} if n["id"] == "node_ctx_1" else n["data"]}
+            for n in seed["nodes"]
+        ]
+        client.post(
+            "/api/snapshots",
+            json={
+                "workspace_id": "ws_01",
+                "parent_id": "snap_004",
+                "branch_name": "exp/muted",
+                "label": "Muted",
+                "nodes": muted_nodes,
+                "edges": seed["edges"],
+            },
+        )
+
+        # Create 2 runs: main (passing) and muted (failing key checks)
+        r1 = client.post(
+            "/api/evals/run",
+            json={
+                "workspace_id": "ws_01",
+                "suite_id": cloned["suite_id"],
+                "targets": [{"id": "t_main", "kind": "snapshot", "label": "main", "snapshot_id": "snap_004"}],
+            },
+        ).json()
+        r2 = client.post(
+            "/api/evals/run",
+            json={
+                "workspace_id": "ws_01",
+                "suite_id": cloned["suite_id"],
+                "targets": [{"id": "t_muted", "kind": "branch_head", "label": "exp/muted", "branch_name": "exp/muted"}],
+            },
+        ).json()
+        assert r1["run_id"] != r2["run_id"]
+
+        # Pagination reports total_count and respects limit/offset
+        page1 = client.get(
+            "/api/evals/runs",
+            params={"workspace_id": "ws_01", "suite_id": cloned["suite_id"], "limit": 1, "offset": 0},
+        ).json()
+        page2 = client.get(
+            "/api/evals/runs",
+            params={"workspace_id": "ws_01", "suite_id": cloned["suite_id"], "limit": 1, "offset": 1},
+        ).json()
+        assert page1["total_count"] == 2
+        assert page1["limit"] == 1
+        assert len(page1["runs"]) == 1
+        assert len(page2["runs"]) == 1
+        assert page1["runs"][0]["run_id"] != page2["runs"][0]["run_id"]
+
+        # Stats detects flaky cases between passing main run and failing muted run
+        stats_res = client.get(f"/api/evals/suites/{cloned['suite_id']}/stats")
+        assert stats_res.status_code == 200
+        stats = stats_res.json()
+        assert stats["total_runs"] == 2
+        assert any(c["is_flaky"] for c in stats["case_summaries"])
+        assert len(stats["assertion_stats"]) > 0
+
+
