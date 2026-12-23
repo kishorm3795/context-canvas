@@ -1116,3 +1116,35 @@ def render_eval_run_markdown(run: EvalRun) -> str:
         lines.append("")
     return "\n".join(lines)
 
+
+def compute_regression_gate(
+    baseline: EvalRun,
+    candidate: EvalRun,
+    max_regressed: int = 0,
+    min_pass_rate: float = 0.0,
+    min_avg_score: float = 0.0,
+) -> EvalRegressionGateResponse:
+    """Evaluate a candidate run against baseline and CI quality thresholds."""
+    comparison = compare_eval_runs(baseline=baseline, candidate=candidate)
+    reasons: List[str] = []
+
+    if comparison.regressed_count > max_regressed:
+        reasons.append(
+            f"Regressed cases ({comparison.regressed_count}) exceeded max_regressed ({max_regressed})."
+        )
+    if candidate.overall_pass_rate < min_pass_rate:
+        reasons.append(
+            f"Pass rate {candidate.overall_pass_rate:.2%} is below min_pass_rate {min_pass_rate:.2%}."
+        )
+    if candidate.overall_avg_score < min_avg_score:
+        reasons.append(
+            f"Avg score {candidate.overall_avg_score:.2f} is below min_avg_score {min_avg_score:.2f}."
+        )
+
+    return EvalRegressionGateResponse(
+        passed=(len(reasons) == 0),
+        baseline_run_id=baseline.run_id,
+        candidate_run_id=candidate.run_id,
+        reasons=reasons,
+        comparison=comparison,
+    )
