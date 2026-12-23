@@ -83,6 +83,16 @@ Loom splits into:
   - Non-destructive preview mode stashes uncommitted live canvas edits so users can inspect history, diff any snapshot against the live buffer, fork a new branch from any historical point, restore a snapshot permanently, or return cleanly to live edits.
 - **Branch Manager in `LedgerDrawer`:** Adds branch checkout/rename/delete controls and per-snapshot scrub shortcuts.
 
+## 2.4 Implemented Phase 5 (Automated Eval & Regression Suite)
+
+- **Deterministic Assertion & Regression Engine (`backend/app/eval_engine.py`):**
+  - Supports 7 weighted assertion types (`contains`, `not_contains`, `regex`, `max_tokens`, `min_tokens`, `similarity_to_reference`, and `json_valid` including fenced JSON) with safe invalid-regex handling and `DAGCompiler`-isolated prompt overrides.
+  - Executes multi-target Case × Target matrices across `live_canvas`, `snapshot`, and `branch_head` targets via live Ollama with automatic deterministic fallback, and compares baseline vs. candidate runs to flag `regressed`, `improved`, `unchanged`, `new`, and `removed` items.
+- **SQLite Eval Persistence & APIs (`backend/app/ledger.py`, `backend/app/main.py`):**
+  - Persists `eval_suites` (seeded with `suite_rbi_baseline`) and `eval_runs` in SQLite and exposes `/api/evals/suites`, `/api/evals/run`, `/api/evals/runs`, and `/api/evals/compare` (`version: "0.5.0"`).
+- **Eval & Regression Suite HUD (`frontend/src/components/hud/EvalDrawer.tsx`, `frontend/src/utils/evalMath.ts`):**
+  - Right-side obsidian glassmorphic drawer (`Evals` toggle in `HeaderBar`, mutually exclusive with `LedgerDrawer`) featuring a Case × Target scoring matrix with cell inspection & one-click `DiffForkNode` spawning, a full Suite/Assertion builder, persisted Run History, Regression Diff viewer, and Markdown report copy/export.
+
 ---
 
 ## 3. Getting Started
