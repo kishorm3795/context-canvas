@@ -18,6 +18,7 @@ import {
   Grid,
   Save,
   SplitSquareHorizontal,
+  Download,
   CopyPlus,
   ShieldCheck,
   Search,
@@ -31,12 +32,14 @@ import type {
   EvalTestCase,
 } from '../../types/graph';
 import {
+  buildExportCsv,
   buildExportMarkdown,
   buildMatrixRows,
   filterMatrixRows,
   formatAssertionRule,
   formatPassRate,
   formatScoreDelta,
+  getGateVerdictClasses,
   getRegressionBadgeClasses,
   getScoreBadgeClasses,
 } from '../../utils/evalMath';
@@ -87,8 +90,11 @@ export const EvalDrawer: React.FC = () => {
   const clearEvalComparison = useGraphStore((s) => s.clearEvalComparison);
   const spawnDiffNodeFromEval = useGraphStore((s) => s.spawnDiffNodeFromEval);
   const evalValidation = useGraphStore((s) => s.evalValidation);
+  const evalGateResult = useGraphStore((s) => s.evalGateResult);
   const duplicateEvalSuite = useGraphStore((s) => s.duplicateEvalSuite);
   const validateEvalSuiteDraft = useGraphStore((s) => s.validateEvalSuiteDraft);
+  const exportEvalRun = useGraphStore((s) => s.exportEvalRun);
+  const evaluateRegressionGate = useGraphStore((s) => s.evaluateRegressionGate);
 
   const [tab, setTab] = useState<EvalTab>('matrix');
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<string[]>(['live_canvas']);
@@ -98,6 +104,8 @@ export const EvalDrawer: React.FC = () => {
   const [copiedReport, setCopiedReport] = useState(false);
   const [matrixQuery, setMatrixQuery] = useState('');
   const [onlyFailedRows, setOnlyFailedRows] = useState(false);
+  const [gateMaxRegressed, setGateMaxRegressed] = useState(0);
+  const [gateMinPassRate, setGateMinPassRate] = useState(0.75);
 
   // Suite builder draft state
   const [draftName, setDraftName] = useState('');
@@ -314,6 +322,29 @@ export const EvalDrawer: React.FC = () => {
     void navigator.clipboard.writeText(md);
     setCopiedReport(true);
     setTimeout(() => setCopiedReport(false), 1800);
+  };
+
+  const handleDownloadCsv = async () => {
+    if (!activeEvalRun) return;
+    const remoteCsv = await exportEvalRun(activeEvalRun.run_id, 'csv');
+    const csvContent = remoteCsv ?? buildExportCsv(activeEvalRun);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeEvalRun.run_id}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRunGate = async () => {
+    if (!baselineRunId || !candidateRunId || baselineRunId === candidateRunId) return;
+    await evaluateRegressionGate({
+      baselineRunId,
+      candidateRunId,
+      maxRegressed: gateMaxRegressed,
+      minPassRate: gateMinPassRate,
+    });
   };
 
   const handleSpawnDiffForRow = (caseName: string, rowCells: EvalCaseResult[]) => {
@@ -647,17 +678,26 @@ export const EvalDrawer: React.FC = () => {
                     Run <span className="text-slate-200">{activeEvalRun.run_id}</span> ·{' '}
                     {formatShortTimestamp(activeEvalRun.created_at)}
                   </span>
-                  <button
-                    onClick={handleCopyMarkdown}
-                    className="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300"
-                  >
-                    {copiedReport ? (
-                      <Check className="w-3 h-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3 h-3 text-cyan-400" />
-                    )}
-                    {copiedReport ? 'Copied' : 'Copy MD'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => void handleDownloadCsv()}
+                      className="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" />
+                      CSV
+                    </button>
+                    <button
+                      onClick={handleCopyMarkdown}
+                      className="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-300"
+                    >
+                      {copiedReport ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-cyan-400" />
+                      )}
+                      {copiedReport ? 'Copied' : 'Copy MD'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Inspected Cell Details */}
@@ -1038,13 +1078,66 @@ export const EvalDrawer: React.FC = () => {
                 </select>
               </div>
 
-              <button
-                onClick={() => void handleCompareRuns()}
-                disabled={!baselineRunId || !candidateRunId || baselineRunId === candidateRunId}
-                className="w-full py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-400/40 text-[10px] font-mono font-semibold disabled:opacity-40"
-              >
-                Compare Runs
-              </button>
+              <div className="grid grid-cols-2 gap-1.5 text-[9px] font-mono text-slate-400">
+                <label className="flex items-center justify-between gap-1 bg-slate-950/70 border border-white/5 rounded px-1.5 py-1">
+                  <span>Max regressed</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={gateMaxRegressed}
+                    onChange={(e) => setGateMaxRegressed(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-10 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-slate-200 text-right tabular-nums"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-1 bg-slate-950/70 border border-white/5 rounded px-1.5 py-1">
+                  <span>Min pass</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={gateMinPassRate}
+                    onChange={(e) =>
+                      setGateMinPassRate(Math.max(0, Math.min(1, Number(e.target.value) || 0)))
+                    }
+                    className="w-12 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-slate-200 text-right tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => void handleCompareRuns()}
+                  disabled={!baselineRunId || !candidateRunId || baselineRunId === candidateRunId}
+                  className="py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-400/40 text-[10px] font-mono font-semibold disabled:opacity-40"
+                >
+                  Compare Runs
+                </button>
+                <button
+                  onClick={() => void handleRunGate()}
+                  disabled={!baselineRunId || !candidateRunId || baselineRunId === candidateRunId}
+                  className="py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-[10px] font-mono font-semibold disabled:opacity-40"
+                >
+                  Run CI Gate
+                </button>
+              </div>
+
+              {evalGateResult && (
+                <div
+                  className={`rounded-lg border px-2 py-1.5 text-[10px] font-mono space-y-0.5 ${getGateVerdictClasses(
+                    evalGateResult.passed
+                  )}`}
+                >
+                  <div className="font-bold">
+                    CI Gate: {evalGateResult.passed ? 'PASSED' : 'BLOCKED'}
+                  </div>
+                  {evalGateResult.reasons.map((reason, idx) => (
+                    <div key={idx} className="text-[9px] opacity-90">
+                      • {reason}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {evalComparison && (
                 <div className="space-y-1.5 pt-2 border-t border-white/5 text-[10px] font-mono">
