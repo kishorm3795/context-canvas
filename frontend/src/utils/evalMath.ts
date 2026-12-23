@@ -209,3 +209,31 @@ export function buildExportCsv(run: EvalRun): string {
   return [header, ...body].join('\n');
 }
 
+export function getFlakyBadgeClasses(isFlaky: boolean): string {
+  return isFlaky
+    ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+    : 'bg-slate-800/70 text-slate-400 border-white/10';
+}
+
+export function getGateVerdictClasses(passed: boolean): string {
+  return passed
+    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+    : 'bg-rose-500/15 text-rose-200 border-rose-400/40';
+}
+
+export function filterMatrixRows(
+  rows: EvalMatrixRow[],
+  options: { query?: string; onlyFailed?: boolean }
+): EvalMatrixRow[] {
+  const needle = (options.query ?? '').trim().toLowerCase();
+  const onlyFailed = Boolean(options.onlyFailed);
+  return rows.filter((row) => {
+    if (needle && !row.case_name.toLowerCase().includes(needle) && !row.case_id.toLowerCase().includes(needle)) {
+      return false;
+    }
+    if (onlyFailed) {
+      return Object.values(row.cells).some((cell) => !cell.passed);
+    }
+    return true;
+  });
+}
