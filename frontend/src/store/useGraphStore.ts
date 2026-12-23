@@ -154,6 +154,7 @@ export interface GraphState {
   syncAndDiffNode: (nodeId: string, forceSyncUpstream?: boolean) => Promise<void>;
   swapDiffBranches: (nodeId: string) => Promise<void>;
   spawnDiffNodeFromSnapshot: (diff: SnapshotDiffResponse, baseText: string, targetText: string) => void;
+  spawnDiffNodeFromEval: (caseName: string, cellA: { label: string; output: string }, cellB: { label: string; output: string }) => Promise<void>;
 
   // Phase 2: SQLite Snapshot Ledger Actions
   setLedgerOpen: (open: boolean) => void;
@@ -218,6 +219,17 @@ export interface GraphState {
   createEvalSuite: (payload: EvalSuiteCreateRequest) => Promise<EvalSuite | null>;
   updateEvalSuite: (suiteId: string, payload: EvalSuiteUpdateRequest) => Promise<EvalSuite | null>;
   deleteEvalSuite: (suiteId: string) => Promise<boolean>;
+  runEvalSuite: (params: {
+    suiteId: string;
+    targets: EvalTarget[];
+    baselineRunId?: string | null;
+    model?: string | null;
+  }) => Promise<EvalRun | null>;
+  fetchEvalRuns: (suiteId?: string | null) => Promise<void>;
+  loadEvalRun: (runId: string) => Promise<void>;
+  deleteEvalRun: (runId: string) => Promise<boolean>;
+  compareEvalRuns: (baselineRunId: string, candidateRunId: string) => Promise<void>;
+  clearEvalComparison: () => void;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -930,6 +942,31 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       selectedNodeId: diffId,
       isDirty: true,
     }));
+  },
+
+  spawnDiffNodeFromEval: async (caseName, cellA, cellB) => {
+    const diffId = makeNodeId('node_diff_eval');
+    const newNode: Node = {
+      id: diffId,
+      type: 'diff_fork',
+      position: { x: 960, y: 260 },
+      data: {
+        title: `Eval Diff: ${caseName}`,
+        branch_a_label: cellA.label,
+        branch_b_label: cellB.label,
+        branch_a_output: cellA.output,
+        branch_b_output: cellB.output,
+        compare_mode: 'output',
+        diff_mode: 'word',
+      },
+    };
+
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: diffId,
+      isDirty: true,
+    }));
+    await get().syncAndDiffNode(diffId, false);
   },
 
   setLedgerOpen: (open) => {
@@ -2032,4 +2069,151 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     }
   },
 
+  runEvalSuite: async ({ suiteId, targets, baselineRunId, model }) => {
+    const { workspaceId, nodes, edges, maxContextLimit, activeBranch } = get();
+    if (!targets.length) {
+      set({ evalError: 'Select at least one target to run evaluations.' });
+      return null;
+    }
+    set({ isEvalRunning: true, evalError: null });
+    try {
+      const includesLive = targets.some((t) => t.kind === 'live_canvas');
+      const normalizedTargets = targets.map((t) =>
+        t.kind === 'live_canvas' && !t.branch_name
+          ? { ...t, branch_name: activeBranch }
+          : t
+      );
+      const res = await fetch('/api/evals/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          suite_id: suiteId,
+          targets: normalizedTargets,
+          live_nodes: includesLive ? serializeNodes(nodes) : null,
+          live_edges: includesLive ? serializeEdges(edges) : null,
+          max_context_limit: maxContextLimit,
+          model: model ?? null,
+          baseline_run_id: baselineRunId ?? null,
+        }),
+      });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
+      const run = (await res.json()) as EvalRun;
+      const summary: EvalRunSummary = {
+        run_id: run.run_id,
+        workspace_id: run.workspace_id,
+        suite_id: run.suite_id,
+        suite_name: run.suite_name,
+        baseline_run_id: run.baseline_run_id,
+        target_count: run.targets.length,
+        overall_pass_rate: run.overall_pass_rate,
+        overall_avg_score: run.overall_avg_score,
+        passed_count: run.passed_count,
+        failed_count: run.failed_count,
+        total_cells: run.total_cells,
+        inference_mode: run.inference_mode,
+        created_at: run.created_at,
+      };
+      set((state) => ({
+        activeEvalRun: run,
+        evalRuns: [summary, ...state.evalRuns.filter((r) => r.run_id !== run.run_id)],
+        activeInferenceMode: run.inference_mode,
+        isEvalRunning: false,
+      }));
+      if (baselineRunId) {
+        await get().compareEvalRuns(baselineRunId, run.run_id);
+      }
+      return run;
+    } catch (err) {
+      set({
+        isEvalRunning: false,
+        evalError: err instanceof Error ? err.message : 'Eval run failed',
+      });
+      return null;
+    }
+  },
+
+  fetchEvalRuns: async (suiteId) => {
+    const { workspaceId } = get();
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      if (suiteId) params.set('suite_id', suiteId);
+      const res = await fetch(`/api/evals/runs?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as EvalRunListResponse;
+      set({ evalRuns: data.runs });
+    } catch (err) {
+      set({
+        evalError: err instanceof Error ? err.message : 'Failed to load eval run history',
+      });
+    }
+  },
+
+  loadEvalRun: async (runId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/runs/${runId}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const run = (await res.json()) as EvalRun;
+      set({ activeEvalRun: run, isEvalLoading: false });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to load eval run',
+      });
+    }
+  },
+
+  deleteEvalRun: async (runId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/runs/${runId}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      set((state) => ({
+        evalRuns: state.evalRuns.filter((r) => r.run_id !== runId),
+        activeEvalRun:
+          state.activeEvalRun?.run_id === runId ? null : state.activeEvalRun,
+        evalComparison:
+          state.evalComparison?.baseline_run_id === runId ||
+          state.evalComparison?.candidate_run_id === runId
+            ? null
+            : state.evalComparison,
+        isEvalLoading: false,
+      }));
+      return true;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to delete eval run',
+      });
+      return false;
+    }
+  },
+
+  compareEvalRuns: async (baselineRunId, candidateRunId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseline_run_id: baselineRunId,
+          candidate_run_id: candidateRunId,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const comparison = (await res.json()) as EvalRunCompareResponse;
+      set({ evalComparison: comparison, isEvalLoading: false });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to compare eval runs',
+      });
+    }
+  },
+
+  clearEvalComparison: () => set({ evalComparison: null }),
 }));
