@@ -16,6 +16,15 @@ import type {
   BranchSummary,
   CompileResult,
   DiffResponse,
+  EvalRun,
+  EvalRunCompareResponse,
+  EvalRunListResponse,
+  EvalRunSummary,
+  EvalSuite,
+  EvalSuiteCreateRequest,
+  EvalSuiteListResponse,
+  EvalSuiteUpdateRequest,
+  EvalTarget,
   GraphSnapshot,
   InferenceMode,
   LLMMetrics,
@@ -192,6 +201,23 @@ export interface GraphState {
   checkoutBranch: (branchName: string) => Promise<void>;
   renameBranch: (oldName: string, newName: string) => Promise<boolean>;
   deleteBranch: (branchName: string) => Promise<boolean>;
+
+  // Phase 5: Automated Eval & Regression Suite State & Actions
+  isEvalOpen: boolean;
+  evalSuites: EvalSuite[];
+  selectedEvalSuiteId: string | null;
+  evalRuns: EvalRunSummary[];
+  activeEvalRun: EvalRun | null;
+  evalComparison: EvalRunCompareResponse | null;
+  isEvalLoading: boolean;
+  isEvalRunning: boolean;
+  evalError: string | null;
+  setEvalOpen: (open: boolean) => void;
+  selectEvalSuite: (suiteId: string | null) => void;
+  fetchEvalSuites: () => Promise<void>;
+  createEvalSuite: (payload: EvalSuiteCreateRequest) => Promise<EvalSuite | null>;
+  updateEvalSuite: (suiteId: string, payload: EvalSuiteUpdateRequest) => Promise<EvalSuite | null>;
+  deleteEvalSuite: (suiteId: string) => Promise<boolean>;
 }
 
 const INITIAL_NODES: Node[] = [
@@ -433,6 +459,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   isPlayingTimeline: false,
   playbackSpeed: 1,
   liveWorkingBuffer: null,
+
+  isEvalOpen: false,
+  evalSuites: [],
+  selectedEvalSuiteId: null,
+  evalRuns: [],
+  activeEvalRun: null,
+  evalComparison: null,
+  isEvalLoading: false,
+  isEvalRunning: false,
+  evalError: null,
 
   onNodesChange: (changes) => {
     const structuralChange = changes.some(
@@ -897,7 +933,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   setLedgerOpen: (open) => {
-    set({ isLedgerOpen: open });
+    set((state) => ({
+      isLedgerOpen: open,
+      isEvalOpen: open ? false : state.isEvalOpen,
+    }));
     if (open) {
       void get().fetchSnapshots();
       void get().fetchTimeline(get().timelineBranchFilter);
@@ -1705,7 +1744,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (!timeTravelSnapshotId) return;
     const targetNodes = liveWorkingBuffer ? liveWorkingBuffer.nodes : nodes;
     const targetEdges = liveWorkingBuffer ? liveWorkingBuffer.edges : edges;
-    set({ isLedgerLoading: true, ledgerError: null, isLedgerOpen: true });
+    set({ isLedgerLoading: true, ledgerError: null, isLedgerOpen: true, isEvalOpen: false });
     try {
       const res = await fetch('/api/snapshots/diff', {
         method: 'POST',
@@ -1868,4 +1907,129 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       return false;
     }
   },
+
+  // --- Phase 5: Automated Eval & Regression Suite Actions ---
+
+  setEvalOpen: (open) => {
+    set((state) => ({
+      isEvalOpen: open,
+      isLedgerOpen: open ? false : state.isLedgerOpen,
+    }));
+    if (open) {
+      void get().fetchEvalSuites();
+      void get().fetchEvalRuns();
+    }
+  },
+
+  selectEvalSuite: (suiteId) => set({ selectedEvalSuiteId: suiteId }),
+
+  fetchEvalSuites: async () => {
+    const { workspaceId, selectedEvalSuiteId } = get();
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const params = new URLSearchParams({ workspace_id: workspaceId });
+      const res = await fetch(`/api/evals/suites?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as EvalSuiteListResponse;
+      const stillExists =
+        selectedEvalSuiteId &&
+        data.suites.some((s) => s.suite_id === selectedEvalSuiteId);
+      set({
+        evalSuites: data.suites,
+        selectedEvalSuiteId: stillExists
+          ? selectedEvalSuiteId
+          : data.suites[0]?.suite_id ?? null,
+        isEvalLoading: false,
+      });
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to load eval suites',
+      });
+    }
+  },
+
+  createEvalSuite: async (payload) => {
+    const { workspaceId } = get();
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch('/api/evals/suites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          workspace_id: payload.workspace_id || workspaceId,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const created = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: [created, ...state.evalSuites.filter((s) => s.suite_id !== created.suite_id)],
+        selectedEvalSuiteId: created.suite_id,
+        isEvalLoading: false,
+      }));
+      return created;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to create eval suite',
+      });
+      return null;
+    }
+  },
+
+  updateEvalSuite: async (suiteId, payload) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = (await res.json()) as EvalSuite;
+      set((state) => ({
+        evalSuites: state.evalSuites.map((s) =>
+          s.suite_id === updated.suite_id ? updated : s
+        ),
+        isEvalLoading: false,
+      }));
+      return updated;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to update eval suite',
+      });
+      return null;
+    }
+  },
+
+  deleteEvalSuite: async (suiteId) => {
+    set({ isEvalLoading: true, evalError: null });
+    try {
+      const res = await fetch(`/api/evals/suites/${suiteId}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      set((state) => {
+        const remaining = state.evalSuites.filter((s) => s.suite_id !== suiteId);
+        return {
+          evalSuites: remaining,
+          selectedEvalSuiteId:
+            state.selectedEvalSuiteId === suiteId
+              ? remaining[0]?.suite_id ?? null
+              : state.selectedEvalSuiteId,
+          isEvalLoading: false,
+        };
+      });
+      return true;
+    } catch (err) {
+      set({
+        isEvalLoading: false,
+        evalError: err instanceof Error ? err.message : 'Failed to delete eval suite',
+      });
+      return false;
+    }
+  },
+
 }));
