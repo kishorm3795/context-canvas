@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Database,
   X,
@@ -48,6 +48,23 @@ export const LedgerDrawer: React.FC = () => {
   const [forkBranchName, setForkBranchName] = useState('');
   const [renamingBranch, setRenamingBranch] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+
+  useEffect(() => {
+    if (!isLedgerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      setLedgerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isLedgerOpen, setLedgerOpen]);
 
   if (!isLedgerOpen) return null;
 
@@ -105,6 +122,7 @@ export const LedgerDrawer: React.FC = () => {
 
   return (
     <aside
+      role="dialog"
       aria-label="SQLite Snapshot Ledger"
       className="absolute top-3 right-4 bottom-4 w-[390px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/10 shadow-2xl flex flex-col overflow-hidden"
     >
@@ -126,17 +144,21 @@ export const LedgerDrawer: React.FC = () => {
 
         <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={() => {
               void fetchSnapshots(branchFilter);
               void fetchTimeline();
             }}
+            aria-label="Refresh Ledger"
             title="Refresh Ledger"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLedgerLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isLedgerLoading ? 'motion-safe:animate-spin' : ''}`} />
           </button>
           <button
+            type="button"
             onClick={() => setLedgerOpen(false)}
+            aria-label="Close Ledger"
             title="Close Ledger"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
           >

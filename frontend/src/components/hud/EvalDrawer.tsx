@@ -167,6 +167,23 @@ export const EvalDrawer: React.FC = () => {
     }
   }, [evalRuns, baselineRunId, candidateRunId]);
 
+  useEffect(() => {
+    if (!isEvalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      setEvalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isEvalOpen, setEvalOpen]);
+
   if (!isEvalOpen) return null;
 
   const toggleTargetKey = (key: string) => {
@@ -365,6 +382,7 @@ export const EvalDrawer: React.FC = () => {
 
   return (
     <aside
+      role="dialog"
       aria-label="Automated Eval & Regression Suite"
       className="absolute top-3 right-4 bottom-4 w-[480px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/10 shadow-2xl flex flex-col overflow-hidden"
     >
@@ -386,17 +404,21 @@ export const EvalDrawer: React.FC = () => {
 
         <div className="flex items-center gap-1 shrink-0">
           <button
+            type="button"
             onClick={() => {
               void fetchEvalSuites();
               void fetchEvalRuns();
             }}
+            aria-label="Refresh Evals"
             title="Refresh Evals"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isEvalLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isEvalLoading ? 'motion-safe:animate-spin' : ''}`} />
           </button>
           <button
+            type="button"
             onClick={() => setEvalOpen(false)}
+            aria-label="Close Eval Drawer"
             title="Close Eval Drawer"
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-colors"
           >
@@ -424,18 +446,21 @@ export const EvalDrawer: React.FC = () => {
           ))}
         </select>
         <button
+          type="button"
           onClick={handleStartNewSuite}
+          aria-label="Create New Eval Suite"
           title="Create New Eval Suite"
           className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
         <button
+          type="button"
           onClick={() => void handleRunMatrix()}
           disabled={isEvalRunning || !activeSuite || selectedTargetKeys.length === 0}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/40 text-xs font-mono font-semibold transition-colors disabled:opacity-45 shrink-0"
         >
-          <Play className={`w-3.5 h-3.5 ${isEvalRunning ? 'animate-spin' : ''}`} />
+          <Play className={`w-3.5 h-3.5 ${isEvalRunning ? 'motion-safe:animate-spin' : ''}`} />
           <span>{isEvalRunning ? 'Running...' : 'Run Suite'}</span>
         </button>
       </div>
