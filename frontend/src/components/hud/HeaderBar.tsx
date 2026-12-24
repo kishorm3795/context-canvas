@@ -14,8 +14,16 @@ import {
   Radio,
   AlertTriangle,
   Cpu,
+  Box,
+  Undo2,
+  Redo2,
+  Palette,
 } from 'lucide-react';
+import { useStore } from 'zustand';
 import { useGraphStore } from '../../store/useGraphStore';
+import type { HeatmapPalette } from '../../types/graph';
+
+const PALETTE_CYCLE: HeatmapPalette[] = ['inferno', 'turbo', 'classic'];
 
 export const HeaderBar: React.FC = () => {
   const totalTokens = useGraphStore((s) => s.totalTokens);
@@ -41,6 +49,19 @@ export const HeaderBar: React.FC = () => {
   const activeInferenceMode = useGraphStore((s) => s.activeInferenceMode);
   const lastFallbackReason = useGraphStore((s) => s.lastFallbackReason);
   const streamingNodeIds = useGraphStore((s) => s.streamingNodeIds);
+  const viewMode = useGraphStore((s) => s.viewMode);
+  const setViewMode = useGraphStore((s) => s.setViewMode);
+  const tilt3d = useGraphStore((s) => s.tilt3d);
+  const setTilt3d = useGraphStore((s) => s.setTilt3d);
+  const heatmapPalette = useGraphStore((s) => s.heatmapPalette);
+  const setHeatmapPalette = useGraphStore((s) => s.setHeatmapPalette);
+  const pastCount = useStore(useGraphStore.temporal, (s) => s.pastStates.length);
+  const futureCount = useStore(useGraphStore.temporal, (s) => s.futureStates.length);
+
+  const cyclePalette = () => {
+    const idx = PALETTE_CYCLE.indexOf(heatmapPalette);
+    setHeatmapPalette(PALETTE_CYCLE[(idx + 1) % PALETTE_CYCLE.length]);
+  };
 
   const [justSaved, setJustSaved] = useState(false);
   const compileBtnRef = useRef<HTMLButtonElement>(null);
@@ -110,7 +131,7 @@ export const HeaderBar: React.FC = () => {
                 LOOM
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-300 border border-cyan-400/25 whitespace-nowrap">
-                v0.5
+                v0.6
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-sans mt-1 hidden 2xl:block whitespace-nowrap">
@@ -202,6 +223,72 @@ export const HeaderBar: React.FC = () => {
 
       {/* Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {/* Zundo Undo / Redo */}
+        <div className="hidden xl:flex items-center bg-slate-950/70 rounded-lg border border-white/10 p-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={pastCount === 0}
+            onClick={() => useGraphStore.temporal.getState().undo()}
+            aria-label="Undo graph change"
+            title={`Undo (Cmd/Ctrl+Z) · ${pastCount} steps`}
+            className="p-1 rounded text-slate-300 hover:bg-white/10 disabled:opacity-30 transition-colors"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={futureCount === 0}
+            onClick={() => useGraphStore.temporal.getState().redo()}
+            aria-label="Redo graph change"
+            title={`Redo (Cmd/Ctrl+Shift+Z) · ${futureCount} steps`}
+            className="p-1 rounded text-slate-300 hover:bg-white/10 disabled:opacity-30 transition-colors"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* 2D / 3D Spatial Toggle & 2D Perspective Tilt */}
+        <div className="flex items-center bg-slate-950/70 rounded-lg border border-white/10 p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === '3d' ? '2d' : '3d')}
+            aria-pressed={viewMode === '3d'}
+            title="Toggle React Three Fiber 3D Spatial View"
+            className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono font-semibold transition-colors whitespace-nowrap ${
+              viewMode === '3d'
+                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                : 'text-slate-300 hover:text-slate-100'
+            }`}
+          >
+            <Box className="w-3 h-3" />
+            <span>{viewMode === '3d' ? '3D' : '2D'}</span>
+          </button>
+          {viewMode === '2d' && (
+            <button
+              type="button"
+              onClick={() => setTilt3d(!tilt3d)}
+              aria-pressed={tilt3d}
+              title="Toggle subtle 2D CSS perspective tilt"
+              className={`hidden 2xl:inline-flex px-1.5 py-1 rounded text-[9px] font-mono transition-colors ${
+                tilt3d ? 'bg-purple-500/25 text-purple-200' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Tilt
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={cyclePalette}
+          aria-label={`Heatmap palette: ${heatmapPalette}. Click to cycle.`}
+          title={`D3 Heatmap Scale: ${heatmapPalette} (click to cycle Inferno / Turbo / Classic)`}
+          className="hidden xl:flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-300 border border-white/10 text-[10px] font-mono capitalize transition-colors whitespace-nowrap"
+        >
+          <Palette className="w-3 h-3 text-amber-400 shrink-0" />
+          <span>{heatmapPalette}</span>
+        </button>
+
         <button
           type="button"
           onClick={() => void handleQuickSave()}
