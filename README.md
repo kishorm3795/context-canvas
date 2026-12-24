@@ -113,3 +113,21 @@ npm run dev
 ```
 
 Visit `http://localhost:5173` to explore the spatial prompt canvas.
+
+See [.env.example](.env.example) for optional backend environment variables (`LOOM_DB_PATH`, `OLLAMA_BASE_URL`, timeouts, and `LOOM_MOCK_TOKEN_DELAY_MS`).
+
+---
+
+## 4. Testing & CI
+
+```bash
+# Backend (works from repo root or backend/ via backend/pytest.ini)
+python3 -m pytest -v backend/tests
+
+# Frontend unit tests & production build
+cd frontend
+npm test
+npm run build
+```
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend `pytest` suite (Python 3.12) and frontend tests + build (Node 22) on every push and pull request to `main`.
