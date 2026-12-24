@@ -16,6 +16,7 @@ import {
 import { useGraphStore } from '../../store/useGraphStore';
 import { getAttributionColorTier } from '../../utils/streamClient';
 import { TokenHeatmap } from '../canvas/TokenHeatmap';
+import SpotlightCard from '../ui/SpotlightCard/SpotlightCard';
 
 export const InspectorDrawer: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -66,12 +67,29 @@ export const InspectorDrawer: React.FC = () => {
   };
 
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[95%] max-w-3xl">
-      <div className="glass-panel rounded-xl overflow-hidden shadow-2xl transition-all duration-300">
+    <div className="gsap-inspector absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[95%] max-w-3xl">
+      <SpotlightCard
+        theme="dark"
+        spotlightColor="#00F0FF"
+        intensity={0.09}
+        spotlightSize={280}
+        borderGlow={0.62}
+        proximity={55}
+        grain={0.03}
+        className="!rounded-xl !p-0 overflow-hidden backdrop-blur-2xl transition-all duration-300"
+        style={
+          {
+            '--spotlight-card-surface': 'rgba(13, 17, 26, 0.84)',
+            '--spotlight-card-border': 'rgba(255, 255, 255, 0.10)',
+            '--spotlight-card-shadow':
+              '0 14px 40px -6px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+          } as React.CSSProperties
+        }
+      >
         {/* Toggle Bar */}
         <div
           onClick={() => setIsOpen(!isOpen)}
-          className="glass-panel-header px-4 py-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-800/60 transition-colors select-none"
+          className="glass-panel-header px-4 py-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-800/45 transition-colors select-none"
         >
           <div className="flex items-center gap-2 min-w-0">
             <Terminal className="w-4 h-4 text-cyan-400 shrink-0" />
@@ -404,7 +422,7 @@ export const InspectorDrawer: React.FC = () => {
             )}
           </div>
         )}
-      </div>
+      </SpotlightCard>
     </div>
   );
 };
