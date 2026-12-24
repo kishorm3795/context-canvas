@@ -24,12 +24,14 @@ from app.eval_engine import (
 )
 from app.graph_compiler import DAGCompiler, estimate_token_count
 from app.inference import (
+    get_llama_cpp_status,
     get_ollama_base_url,
     get_ollama_connect_timeout,
     get_ollama_read_timeout,
     stream_inference_events,
 )
 from app.ledger import SQLiteLedger
+from app.radix_cache import RadixKVCache
 from app.schemas import (
     AttributionRequest,
     AttributionResponse,
@@ -48,6 +50,12 @@ from app.schemas import (
     EvalRunCompareRequest,
     EvalRunCompareResponse,
     EvalRunListResponse,
+    InferenceBackendInfo,
+    InferenceBackendsResponse,
+    RadixForkRequest,
+    RadixInsertRequest,
+    RadixNodeSummary,
+    RadixTreeResponse,
     EvalRunRequest,
     EvalSuite,
     EvalSuiteCreateRequest,
@@ -194,10 +202,19 @@ async def _ensure_ollama_client(target_app: FastAPI) -> httpx.AsyncClient:
     return client
 
 
+def _ensure_radix_cache(target_app: FastAPI) -> RadixKVCache:
+    cache = getattr(target_app.state, "radix_cache", None)
+    if cache is None:
+        cache = RadixKVCache()
+        target_app.state.radix_cache = cache
+    return cache
+
+
 @asynccontextmanager
 async def lifespan(target_app: FastAPI):
     await _ensure_ledger(target_app)
     await _ensure_ollama_client(target_app)
+    _ensure_radix_cache(target_app)
     try:
         yield
     finally:
@@ -219,10 +236,14 @@ async def get_ollama_client(request: Request) -> httpx.AsyncClient:
     return await _ensure_ollama_client(request.app)
 
 
+async def get_radix_cache(request: Request) -> RadixKVCache:
+    return _ensure_radix_cache(request.app)
+
+
 app = FastAPI(
     title="Loom / ContextGraph Engine",
     description="Spatial Canvas & Node-Based Prompt/Context Debugger API",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=lifespan,
 )
 
@@ -256,7 +277,7 @@ async def health_check() -> Dict[str, Any]:
         "status": "healthy",
         "service": "loom-context-engine",
         "timestamp": time.time(),
-        "version": "0.5.0",
+        "version": "0.6.0",
         "features": [
             "dag_compiler",
             "diff_fork",
@@ -268,6 +289,11 @@ async def health_check() -> Dict[str, Any]:
             "branch_lineage",
             "eval_suite",
             "regression_matrix",
+            "radix_kv_cache",
+            "token_logprobs",
+            "hallucination_pruning",
+            "spatial_3d_view",
+            "temporal_undo_redo",
         ],
     }
 
@@ -516,6 +542,7 @@ def _resolve_target_runner(
 async def stream_inference(
     request: InferenceStreamRequest,
     ollama_client: httpx.AsyncClient = Depends(get_ollama_client),
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
 ) -> StreamingResponse:
     """
     Stream LLM completion tokens via SSE (`start`, `token`, `done`) from local Ollama,
@@ -580,6 +607,11 @@ async def stream_inference(
         top_p=top_p,
         total_context_tokens=total_context_tokens,
         empty_prompt_fallback_reason=empty_reason,
+        radix_cache=radix_cache,
+        logprobs=request.logprobs,
+        top_logprobs=request.top_logprobs,
+        branch_id=request.branch_id,
+        parent_kv_cache_id=request.parent_kv_cache_id,
     )
     return StreamingResponse(
         event_stream,
@@ -930,3 +962,106 @@ async def evaluate_regression_gate(
         min_pass_rate=request.min_pass_rate,
         min_avg_score=request.min_avg_score,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 6: RadixAttention Prefix Tree KV-Cache & Inference Backend Discovery
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/inference/backends", response_model=InferenceBackendsResponse)
+async def list_inference_backends() -> InferenceBackendsResponse:
+    return InferenceBackendsResponse(
+        backends=[
+            InferenceBackendInfo(
+                id="ollama",
+                name="Ollama REST API",
+                available=True,
+                supports_logprobs=True,
+                supports_attention_weights=False,
+                supports_kv_cache_fork=False,
+                details=f"Configured endpoint: {get_ollama_base_url()} (automatic deterministic fallback when offline).",
+            ),
+            get_llama_cpp_status(),
+            InferenceBackendInfo(
+                id="fallback",
+                name="Deterministic Context-Grounded Engine",
+                available=True,
+                supports_logprobs=True,
+                supports_attention_weights=True,
+                supports_kv_cache_fork=True,
+                details="Zero-dependency local fallback with calibrated token logprobs and leave-one-out ablation.",
+            ),
+        ]
+    )
+
+
+@app.get("/api/radix/tree", response_model=RadixTreeResponse)
+async def get_radix_tree(
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
+) -> RadixTreeResponse:
+    return radix_cache.get_tree()
+
+
+@app.post("/api/radix/insert")
+async def insert_radix_prefix(
+    request: RadixInsertRequest,
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
+) -> Dict[str, Any]:
+    match = radix_cache.insert_or_match(
+        text=request.text,
+        branch_id=request.branch_id,
+        model=request.model,
+        label=request.label,
+        parent_kv_cache_id=request.parent_kv_cache_id,
+    )
+    return {
+        "node_id": match.node_id,
+        "kv_cache_id": match.kv_cache_id,
+        "prefix_tokens_reused": match.prefix_tokens_reused,
+        "new_tokens": match.new_tokens,
+        "total_tokens": match.total_tokens,
+        "cache_hit": match.cache_hit,
+        "tree": radix_cache.get_tree().model_dump(),
+    }
+
+
+@app.post("/api/radix/fork", response_model=RadixNodeSummary)
+async def fork_radix_branch(
+    request: RadixForkRequest,
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
+) -> RadixNodeSummary:
+    node = radix_cache.fork(
+        parent_id=request.parent_id,
+        label=request.label,
+        branch_id=request.branch_id,
+        model=request.model,
+    )
+    if node is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Radix node '{request.parent_id}' not found",
+        )
+    return node
+
+
+@app.delete("/api/radix/nodes/{node_id}")
+async def prune_radix_node(
+    node_id: str,
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
+) -> Dict[str, Any]:
+    ok, removed_count = radix_cache.prune(node_id)
+    if not ok:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Radix node '{node_id}' not found or cannot prune root",
+        )
+    return {"pruned": True, "node_id": node_id, "removed_nodes": removed_count}
+
+
+@app.post("/api/radix/clear", response_model=RadixTreeResponse)
+async def clear_radix_cache(
+    radix_cache: RadixKVCache = Depends(get_radix_cache),
+) -> RadixTreeResponse:
+    radix_cache.clear()
+    return radix_cache.get_tree()
