@@ -83,7 +83,7 @@ def build_sample_graph() -> GraphSnapshot:
             {
                 "id": "node_sys_1",
                 "type": "system",
-                "position": {"x": 80, "y": 80},
+                "position": {"x": 60, "y": 40},
                 "data": {
                     "title": "Compliance Persona",
                     "content": "You are an automated regulatory compliance audit assistant. Provide concise, legally binding summaries citing specific circulars.",
@@ -94,7 +94,7 @@ def build_sample_graph() -> GraphSnapshot:
             {
                 "id": "node_ctx_1",
                 "type": "context_chunk",
-                "position": {"x": 80, "y": 280},
+                "position": {"x": 60, "y": 245},
                 "data": {
                     "title": "RBI Circular §4.2",
                     "content": "Entities must report cyber security incidents to the CERT-In and RBI within 6 hours of detection.",
@@ -111,7 +111,7 @@ def build_sample_graph() -> GraphSnapshot:
             {
                 "id": "node_prompt_1",
                 "type": "prompt_query",
-                "position": {"x": 80, "y": 500},
+                "position": {"x": 60, "y": 585},
                 "data": {
                     "title": "Incident Reporting Query",
                     "content": "What is the mandatory timeframe for reporting cybersecurity incidents under RBI guidelines?",
@@ -121,7 +121,7 @@ def build_sample_graph() -> GraphSnapshot:
             {
                 "id": "node_llm_1",
                 "type": "llm_runner",
-                "position": {"x": 560, "y": 280},
+                "position": {"x": 560, "y": 255},
                 "data": {
                     "model": "llama3.2:1b",
                     "temperature": 0.2,
