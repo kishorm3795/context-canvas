@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: loom-context-canvas
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_DEFAULT_MODEL
+        value: gemini-2.5-flash
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_DEFAULT_MODEL
+        value: llama-3.3-70b-versatile
+      - key: LOOM_MOCK_TOKEN_DELAY_MS
+        value: "12"
