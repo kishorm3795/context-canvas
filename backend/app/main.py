@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
@@ -225,11 +226,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Enable permissive CORS for local React/Vite development
+_DEFAULT_ALLOWED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+def parse_cors_settings(raw_origins: Optional[str]) -> tuple[List[str], bool]:
+    """Parse LOOM_ALLOWED_ORIGINS; disable credentials whenever wildcard '*' is used."""
+    origins = [item.strip() for item in (raw_origins or "").split(",") if item.strip()]
+    if not origins:
+        origins = list(_DEFAULT_ALLOWED_ORIGINS)
+    allow_credentials = "*" not in origins
+    return origins, allow_credentials
+
+
+_allowed_origins, _allow_credentials = parse_cors_settings(os.getenv("LOOM_ALLOWED_ORIGINS"))
+
+# Configure CORS for local React/Vite development (override via LOOM_ALLOWED_ORIGINS)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials=_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )

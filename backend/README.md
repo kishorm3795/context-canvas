@@ -41,3 +41,4 @@ FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite sna
 - `OLLAMA_CONNECT_TIMEOUT_SECONDS` — Connect timeout for fast local fallback (default: `1.5`)
 - `OLLAMA_READ_TIMEOUT_SECONDS` — Stream read timeout (default: `30.0`)
 - `LOOM_MOCK_TOKEN_DELAY_MS` — Inter-token delay in milliseconds during fallback streaming (default: `15`; set to `0` in tests)
+- `LOOM_ALLOWED_ORIGINS` — Comma-separated CORS origins (default: `http://localhost:5173,http://127.0.0.1:5173`; credentials are disabled automatically if `*` is specified)
