@@ -21,6 +21,7 @@ import { GlowingEdge } from './components/canvas/GlowingEdge';
 import { HeaderBar } from './components/hud/HeaderBar';
 import { TimeTravelBar } from './components/hud/TimeTravelBar';
 import { CanvasToolbar } from './components/hud/CanvasToolbar';
+import { ErrorBoundary } from './components/hud/ErrorBoundary';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
 
 const LedgerDrawer = lazy(() =>
@@ -86,45 +87,47 @@ export const App: React.FC = () => {
       <HeaderBar />
 
       <main className="flex-1 relative w-full h-full">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-          onPaneClick={() => setSelectedNodeId(null)}
-          fitView
-          fitViewOptions={{ padding: 0.2 }}
-          minZoom={0.2}
-          maxZoom={2.0}
-          defaultEdgeOptions={{ type: 'glowing' }}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background
-            color="#222738"
-            gap={24}
-            size={1.2}
-            variant={BackgroundVariant.Dots}
-          />
-          <Controls position="top-left" showInteractive={false} />
-          <MiniMap
-            position="bottom-right"
-            nodeColor={(node) => {
-              if (node.type === 'system') return '#10B981';
-              if (node.type === 'context_chunk') return '#F59E0B';
-              if (node.type === 'memory_state') return '#38BDF8';
-              if (node.type === 'prompt_query') return '#00F0FF';
-              if (node.type === 'llm_runner') return '#A855F7';
-              if (node.type === 'diff_fork') return '#D946EF';
-              return '#64748B';
-            }}
-            maskColor="rgba(8, 9, 13, 0.85)"
-            className="!bg-slate-950/80 !border-white/10 !rounded-lg overflow-hidden !m-4"
-          />
-        </ReactFlow>
+        <ErrorBoundary scope="Canvas">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+            onPaneClick={() => setSelectedNodeId(null)}
+            fitView
+            fitViewOptions={{ padding: 0.2 }}
+            minZoom={0.2}
+            maxZoom={2.0}
+            defaultEdgeOptions={{ type: 'glowing' }}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              color="#222738"
+              gap={24}
+              size={1.2}
+              variant={BackgroundVariant.Dots}
+            />
+            <Controls position="top-left" showInteractive={false} />
+            <MiniMap
+              position="bottom-right"
+              nodeColor={(node) => {
+                if (node.type === 'system') return '#10B981';
+                if (node.type === 'context_chunk') return '#F59E0B';
+                if (node.type === 'memory_state') return '#38BDF8';
+                if (node.type === 'prompt_query') return '#00F0FF';
+                if (node.type === 'llm_runner') return '#A855F7';
+                if (node.type === 'diff_fork') return '#D946EF';
+                return '#64748B';
+              }}
+              maskColor="rgba(8, 9, 13, 0.85)"
+              className="!bg-slate-950/80 !border-white/10 !rounded-lg overflow-hidden !m-4"
+            />
+          </ReactFlow>
+        </ErrorBoundary>
 
         {isTimeTraveling && (
           <div
@@ -135,10 +138,12 @@ export const App: React.FC = () => {
 
         <TimeTravelBar />
         <CanvasToolbar />
-        <Suspense fallback={null}>
-          {(hasOpenedLedger || isLedgerOpen) && <LedgerDrawer />}
-          {(hasOpenedEval || isEvalOpen) && <EvalDrawer />}
-        </Suspense>
+        <ErrorBoundary scope="Drawer">
+          <Suspense fallback={null}>
+            {(hasOpenedLedger || isLedgerOpen) && <LedgerDrawer />}
+            {(hasOpenedEval || isEvalOpen) && <EvalDrawer />}
+          </Suspense>
+        </ErrorBoundary>
         <InspectorDrawer />
       </main>
     </div>
