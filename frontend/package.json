@@ -10,8 +10,10 @@
     "test": "esbuild tests/contextMath.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-contextMath.test.mjs && esbuild tests/phase3.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase3.test.mjs && esbuild tests/phase4.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase4.test.mjs && esbuild tests/phase5.test.ts --bundle --platform=node --format=esm --outfile=/tmp/loom-phase5.test.mjs && node --test /tmp/loom-contextMath.test.mjs /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs /tmp/loom-phase5.test.mjs && rm -f /tmp/loom-contextMath.test.mjs /tmp/loom-phase3.test.mjs /tmp/loom-phase4.test.mjs /tmp/loom-phase5.test.mjs"
   },
   "dependencies": {
+    "@gsap/react": "^2.1.2",
     "@xyflow/react": "^12.4.2",
     "clsx": "^2.1.1",
+    "gsap": "^3.15.1",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
