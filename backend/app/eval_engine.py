@@ -1023,9 +1023,15 @@ def compute_eval_suite_stats(
 def _csv_safe(value: object) -> str:
     """Neutralize spreadsheet formula injection while preserving normal values."""
     text = str(value if value is not None else "")
-    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+    stripped = text.lstrip()
+    if text and (text[0] in ("=", "+", "-", "@", "\t", "\r") or (stripped and stripped[0] in ("=", "+", "-", "@"))):
         return f"'{text}"
     return text
+
+
+def _md_cell(value: str) -> str:
+    """Escape pipes and collapse newlines so Markdown table rows stay intact."""
+    return re.sub(r"\r?\n", " ", value).replace("|", r"\|")
 
 
 def render_eval_run_csv(run: EvalRun) -> str:
@@ -1092,7 +1098,7 @@ def render_eval_run_markdown(run: EvalRun) -> str:
     if run.targets and run.results:
         lines.append("## Matrix")
         lines.append("")
-        lines.append("| Test Case | " + " | ".join(t.label for t in run.targets) + " |")
+        lines.append("| Test Case | " + " | ".join(_md_cell(t.label) for t in run.targets) + " |")
         lines.append("| --- | " + " | ".join("---" for _ in run.targets) + " |")
         row_order: List[str] = []
         row_map: Dict[str, Dict[str, EvalCaseResult]] = {}
@@ -1112,7 +1118,7 @@ def render_eval_run_markdown(run: EvalRun) -> str:
                 else:
                     tag = "PASS" if c.passed else "FAIL"
                     formatted.append(f"{tag} {round(c.score * 100)}% ({c.total_context_tokens}t)")
-            lines.append(f"| {row_names[cid]} | " + " | ".join(formatted) + " |")
+            lines.append(f"| {_md_cell(row_names[cid])} | " + " | ".join(formatted) + " |")
         lines.append("")
     return "\n".join(lines)
 

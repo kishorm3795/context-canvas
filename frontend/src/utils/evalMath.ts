@@ -59,13 +59,14 @@ export function formatScoreDelta(delta: number | null | undefined): string {
 }
 
 export function formatAssertionRule(assertion: EvalAssertion): string {
+  const caseSuffix = assertion.case_sensitive ? ' (case-sensitive)' : '';
   switch (assertion.type) {
     case 'contains':
-      return `contains "${assertion.value ?? ''}"`;
+      return `contains "${assertion.value ?? ''}"${caseSuffix}`;
     case 'not_contains':
-      return `excludes "${assertion.value ?? ''}"`;
+      return `excludes "${assertion.value ?? ''}"${caseSuffix}`;
     case 'regex':
-      return `matches /${assertion.value ?? ''}/i`;
+      return `matches /${assertion.value ?? ''}/${assertion.case_sensitive ? '' : 'i'}`;
     case 'max_tokens':
       return `<= ${assertion.value ?? '?'} tokens`;
     case 'min_tokens':
@@ -104,6 +105,10 @@ export function buildMatrixRows(run: EvalRun): {
   };
 }
 
+function escapeMarkdownCell(value: string): string {
+  return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+}
+
 export function buildExportMarkdown(
   run: EvalRun,
   comparison?: EvalRunCompareResponse | null
@@ -123,7 +128,7 @@ export function buildExportMarkdown(
   if (targets.length > 0 && rows.length > 0) {
     lines.push('## Matrix');
     lines.push('');
-    const header = `| Test Case | ${targets.map((t) => t.label).join(' | ')} |`;
+    const header = `| Test Case | ${targets.map((t) => escapeMarkdownCell(t.label)).join(' | ')} |`;
     const divider = `| --- | ${targets.map(() => '---').join(' | ')} |`;
     lines.push(header, divider);
 
@@ -134,7 +139,7 @@ export function buildExportMarkdown(
         const status = cell.passed ? 'PASS' : 'FAIL';
         return `${status} ${Math.round(cell.score * 100)}% (${cell.total_context_tokens}t)`;
       });
-      lines.push(`| ${row.case_name} | ${cells.join(' | ')} |`);
+      lines.push(`| ${escapeMarkdownCell(row.case_name)} | ${cells.join(' | ')} |`);
     }
     lines.push('');
   }
@@ -159,8 +164,12 @@ export function buildExportMarkdown(
 
 function csvSafeCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const neutralized =
-    raw.length > 0 && ['=', '+', '-', '@', '\t', '\r'].includes(raw[0]) ? `'${raw}` : raw;
+  const firstNonSpace = raw.trimStart()[0];
+  const needsPrefix =
+    raw.length > 0 &&
+    (['=', '+', '-', '@', '\t', '\r'].includes(raw[0]) ||
+      (firstNonSpace !== undefined && ['=', '+', '-', '@'].includes(firstNonSpace)));
+  const neutralized = needsPrefix ? `'${raw}` : raw;
   if (/[",\n\r]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }
@@ -182,6 +191,7 @@ export function buildExportCsv(run: EvalRun): string {
     'total_context_tokens',
     'completion_tokens',
     'latency_ms',
+    'reference_similarity',
     'inference_mode',
     'output',
   ].join(',');
@@ -201,6 +211,9 @@ export function buildExportCsv(run: EvalRun): string {
       cell.total_context_tokens,
       cell.completion_tokens,
       cell.latency_ms.toFixed(2),
+      cell.reference_similarity !== null && cell.reference_similarity !== undefined
+        ? cell.reference_similarity.toFixed(4)
+        : '',
       csvSafeCell(cell.inference_mode),
       csvSafeCell(cell.output),
     ].join(',')

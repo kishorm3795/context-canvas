@@ -4,9 +4,14 @@ import io
 import httpx
 from fastapi.testclient import TestClient
 
-from app.eval_engine import evaluate_assertion, validate_eval_suite
+from app.eval_engine import (
+    evaluate_assertion,
+    render_eval_run_csv,
+    render_eval_run_markdown,
+    validate_eval_suite,
+)
 from app.main import app
-from app.schemas import EvalAssertion, EvalTestCase
+from app.schemas import EvalAssertion, EvalCaseResult, EvalRun, EvalTarget, EvalTestCase
 
 
 def _setup_offline_app(monkeypatch, db_path):
@@ -285,3 +290,44 @@ def test_eval_export_csv_markdown_and_regression_gate(tmp_path, monkeypatch):
         assert gate_pass.status_code == 200
         assert gate_pass.json()["passed"] is True
         assert gate_pass.json()["reasons"] == []
+
+
+def test_export_hardening_csv_and_markdown():
+    run = EvalRun(
+        run_id="run_sec",
+        workspace_id="ws_01",
+        suite_id="suite_sec",
+        suite_name="Export Hardening",
+        targets=[EvalTarget(id="t1", kind="live_canvas", label="main | v1")],
+        target_summaries=[],
+        results=[
+            EvalCaseResult(
+                case_id="c1",
+                case_name="Pipe | Name\nLine2",
+                target_id="t1",
+                target_label="main | v1",
+                assembled_prompt="p",
+                output="  =SUM(A1:A2)",
+                inference_mode="fallback",
+                total_context_tokens=10,
+                completion_tokens=4,
+                latency_ms=1.0,
+                passed=True,
+                score=1.0,
+            )
+        ],
+        overall_pass_rate=1.0,
+        overall_avg_score=1.0,
+        passed_count=1,
+        failed_count=0,
+        total_cells=1,
+        inference_mode="fallback",
+        created_at="2026-12-24T12:00:00Z",
+    )
+
+    csv_rows = list(csv.DictReader(io.StringIO(render_eval_run_csv(run))))
+    assert csv_rows[0]["output"] == "'  =SUM(A1:A2)"
+
+    md = render_eval_run_markdown(run)
+    assert "| Test Case | main \\| v1 |" in md
+    assert "| Pipe \\| Name Line2 |" in md
