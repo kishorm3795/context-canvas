@@ -1,12 +1,14 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import {
   ReactFlow,
+  ReactFlowProvider,
   Background,
   Controls,
   MiniMap,
   BackgroundVariant,
+  useReactFlow,
   type NodeTypes,
   type EdgeTypes,
 } from '@xyflow/react';
@@ -38,14 +40,128 @@ const SpatialScene3D = lazy(() =>
   import('./components/canvas/SpatialScene3D').then((m) => ({ default: m.SpatialScene3D }))
 );
 
-export const App: React.FC = () => {
-  const rootRef = useRef<HTMLDivElement>(null);
+const FlowCanvas: React.FC<{
+  nodeTypes: NodeTypes;
+  edgeTypes: EdgeTypes;
+}> = ({ nodeTypes, edgeTypes }) => {
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const onNodesChange = useGraphStore((s) => s.onNodesChange);
   const onEdgesChange = useGraphStore((s) => s.onEdgesChange);
   const onConnect = useGraphStore((s) => s.onConnect);
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
+  const theme = useGraphStore((s) => s.theme);
+  const { fitView } = useReactFlow();
+
+  const handleAutoArrange = useCallback(() => {
+    const currentNodes = useGraphStore.getState().nodes;
+    if (currentNodes.length === 0) return;
+
+    const colInputs = currentNodes.filter(
+      (n) =>
+        n.type === 'system' ||
+        n.type === 'context_chunk' ||
+        n.type === 'memory_state' ||
+        n.type === 'prompt_query'
+    );
+    const colRunners = currentNodes.filter((n) => n.type === 'llm_runner');
+    const colDiffs = currentNodes.filter((n) => n.type === 'diff_fork');
+
+    const orderPriority: Record<string, number> = {
+      system: 0,
+      context_chunk: 1,
+      memory_state: 2,
+      prompt_query: 3,
+    };
+    colInputs.sort((a, b) => (orderPriority[a.type ?? ''] ?? 9) - (orderPriority[b.type ?? ''] ?? 9));
+
+    const positionMap = new Map<string, { x: number; y: number }>();
+
+    let yCursor = 40;
+    for (const node of colInputs) {
+      positionMap.set(node.id, { x: 80, y: yCursor });
+      const hasHighlights =
+        node.type === 'context_chunk' &&
+        Array.isArray(node.data?.token_highlights) &&
+        node.data.token_highlights.length > 0;
+      yCursor += node.type === 'context_chunk' ? (hasHighlights ? 340 : 285) : 220;
+    }
+
+    const runnerSpan = Math.max(1, colRunners.length);
+    const runnerStartY = Math.max(80, (yCursor - runnerSpan * 390) / 2);
+    colRunners.forEach((node, idx) => {
+      positionMap.set(node.id, { x: 560, y: runnerStartY + idx * 410 });
+    });
+
+    const diffStartY = Math.max(100, runnerStartY + 40);
+    colDiffs.forEach((node, idx) => {
+      positionMap.set(node.id, { x: 1080, y: diffStartY + idx * 430 });
+    });
+
+    useGraphStore.setState((state) => ({
+      nodes: state.nodes.map((n) => {
+        const nextPos = positionMap.get(n.id);
+        return nextPos ? { ...n, position: nextPos } : n;
+      }),
+      isDirty: true,
+    }));
+
+    window.requestAnimationFrame(() => {
+      void fitView({ padding: 0.22, duration: 480 });
+    });
+  }, [fitView]);
+
+  useEffect(() => {
+    window.addEventListener('loom:auto-arrange', handleAutoArrange);
+    return () => window.removeEventListener('loom:auto-arrange', handleAutoArrange);
+  }, [handleAutoArrange]);
+
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onConnect={onConnect}
+      nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+      onPaneClick={() => setSelectedNodeId(null)}
+      fitView
+      fitViewOptions={{ padding: 0.22 }}
+      minZoom={0.2}
+      maxZoom={2.0}
+      defaultEdgeOptions={{ type: 'glowing' }}
+      proOptions={{ hideAttribution: true }}
+    >
+      <Background
+        color={theme === 'light' ? 'rgba(0, 0, 0, 0.28)' : 'rgba(148, 163, 184, 0.13)'}
+        gap={theme === 'light' ? 24 : 28}
+        size={1.2}
+        variant={BackgroundVariant.Dots}
+      />
+      <Controls position="bottom-left" showInteractive={false} className="!m-4" />
+      <MiniMap
+        position="bottom-right"
+        nodeColor={(node) => {
+          if (theme === 'light') return '#000000';
+          if (node.type === 'system') return '#34D399';
+          if (node.type === 'context_chunk') return '#FBBF24';
+          if (node.type === 'memory_state') return '#38BDF8';
+          if (node.type === 'prompt_query') return '#22D3EE';
+          if (node.type === 'llm_runner') return '#A78BFA';
+          if (node.type === 'diff_fork') return '#E879F9';
+          return '#64748B';
+        }}
+        maskColor={theme === 'light' ? 'rgba(255, 255, 255, 0.78)' : 'rgba(6, 7, 11, 0.82)'}
+        className="!m-4 overflow-hidden"
+      />
+    </ReactFlow>
+  );
+};
+
+export const App: React.FC = () => {
+  const rootRef = useRef<HTMLDivElement>(null);
   const fetchSnapshots = useGraphStore((s) => s.fetchSnapshots);
   const fetchTimeline = useGraphStore((s) => s.fetchTimeline);
   const fetchEvalSuites = useGraphStore((s) => s.fetchEvalSuites);
@@ -54,8 +170,14 @@ export const App: React.FC = () => {
   const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
   const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
   const isEvalOpen = useGraphStore((s) => s.isEvalOpen);
+  const theme = useGraphStore((s) => s.theme);
   const viewMode = useGraphStore((s) => s.viewMode);
   const tilt3d = useGraphStore((s) => s.tilt3d);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
   const [hasOpenedLedger, setHasOpenedLedger] = useState(false);
   const [hasOpenedEval, setHasOpenedEval] = useState(false);
 
@@ -122,7 +244,6 @@ export const App: React.FC = () => {
     () => {
       const mm = gsap.matchMedia();
       mm.add('(prefers-reduced-motion: no-preference)', () => {
-        // Keep rest state immediately legible (no blank flash on slow frames)
         const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
         tl.from('.gsap-header', {
           y: -10,
@@ -133,22 +254,22 @@ export const App: React.FC = () => {
           .from(
             '.gsap-toolbar',
             {
-              x: -12,
-              opacity: 0.85,
-              duration: 0.35,
+              x: -14,
+              opacity: 0,
+              duration: 0.38,
               clearProps: 'transform,opacity',
             },
-            0.05
+            0.06
           )
           .from(
             '.gsap-inspector',
             {
               y: 12,
-              opacity: 0.85,
-              duration: 0.35,
+              opacity: 0,
+              duration: 0.38,
               clearProps: 'transform,opacity',
             },
-            0.08
+            0.09
           );
       });
       return () => mm.revert();
@@ -161,7 +282,7 @@ export const App: React.FC = () => {
       ref={rootRef}
       className="w-screen h-screen flex flex-col loom-canvas-backdrop overflow-hidden select-none relative"
     >
-      {/* Subtle architectural noise & vignette layers (creative-ui-aesthetics / craft.md) */}
+      {/* Subtle architectural film grain & vignette */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-grain-overlay" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-vignette" />
 
@@ -172,7 +293,7 @@ export const App: React.FC = () => {
           <ErrorBoundary scope="3D Spatial View">
             <Suspense
               fallback={
-                <div className="w-full h-full flex items-center justify-center bg-[#08090D] text-xs font-mono text-cyan-300">
+                <div className="w-full h-full flex items-center justify-center bg-[#06070B] text-xs font-mono text-cyan-300">
                   Initializing WebGL 3D Spatial Canvas...
                 </div>
               }
@@ -193,45 +314,9 @@ export const App: React.FC = () => {
                   : undefined
               }
             >
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onConnect={onConnect}
-                nodeTypes={nodeTypes}
-                edgeTypes={edgeTypes}
-                onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-                onPaneClick={() => setSelectedNodeId(null)}
-                fitView
-                fitViewOptions={{ padding: 0.2 }}
-                minZoom={0.2}
-                maxZoom={2.0}
-                defaultEdgeOptions={{ type: 'glowing' }}
-                proOptions={{ hideAttribution: true }}
-              >
-                <Background
-                  color="rgba(148, 163, 184, 0.14)"
-                  gap={26}
-                  size={1.25}
-                  variant={BackgroundVariant.Dots}
-                />
-                <Controls position="top-left" showInteractive={false} />
-                <MiniMap
-                  position="bottom-right"
-                  nodeColor={(node) => {
-                    if (node.type === 'system') return '#00FF9D';
-                    if (node.type === 'context_chunk') return '#FFB800';
-                    if (node.type === 'memory_state') return '#38BDF8';
-                    if (node.type === 'prompt_query') return '#00F0FF';
-                    if (node.type === 'llm_runner') return '#A855F7';
-                    if (node.type === 'diff_fork') return '#D946EF';
-                    return '#64748B';
-                  }}
-                  maskColor="rgba(6, 8, 13, 0.80)"
-                  className="!m-4 overflow-hidden"
-                />
-              </ReactFlow>
+              <ReactFlowProvider>
+                <FlowCanvas nodeTypes={nodeTypes} edgeTypes={edgeTypes} />
+              </ReactFlowProvider>
             </div>
           </ErrorBoundary>
         )}

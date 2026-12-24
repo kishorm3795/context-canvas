@@ -124,20 +124,24 @@ export const LedgerDrawer: React.FC = () => {
     <aside
       role="dialog"
       aria-label="SQLite Snapshot Ledger"
-      className="absolute top-3 right-4 bottom-4 w-[390px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/10 shadow-2xl flex flex-col overflow-hidden"
+      className="loom-drawer-right absolute top-3 right-4 bottom-4 w-[392px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/[0.09] shadow-obsidian flex flex-col overflow-hidden"
     >
+      <div
+        aria-hidden="true"
+        className="h-[2px] w-full bg-gradient-to-r from-transparent via-purple-400/85 to-transparent shrink-0"
+      />
       {/* Header */}
-      <div className="glass-panel-header px-4 py-3 flex items-center justify-between border-b border-white/10">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-400">
+      <div className="glass-panel-header px-4 py-3 flex items-center justify-between border-b border-white/[0.08]">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-purple-500/15 border border-purple-400/30 text-purple-300 flex items-center justify-center shrink-0">
             <Database className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-xs font-mono font-bold tracking-wider text-slate-100 uppercase">
-              SQLite Snapshot Ledger
+            <h2 className="text-[13px] font-display font-semibold tracking-wide text-slate-100">
+              Snapshot Ledger
             </h2>
             <p className="text-[10px] font-mono text-slate-400">
-              Branch: <span className="text-purple-300">{activeBranch}</span>
+              Branch <span className="text-purple-300 font-semibold">{activeBranch}</span>
             </p>
           </div>
         </div>

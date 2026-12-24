@@ -133,7 +133,7 @@ export const TimeTravelBar: React.FC = () => {
   return (
     <section
       aria-label="Time-Travel Scrubber"
-      className={`absolute top-3 z-20 transition-all duration-200 ${
+      className={`loom-drawer-top absolute top-3 z-20 transition-all duration-200 ${
         isLedgerOpen || isEvalOpen
           ? isEvalOpen
             ? 'left-16 right-[508px] max-w-2xl mx-auto'
@@ -142,8 +142,8 @@ export const TimeTravelBar: React.FC = () => {
       }`}
     >
       <div
-        className={`glass-panel rounded-2xl border shadow-2xl overflow-hidden ${
-          isTimeTraveling ? 'border-amber-400/50 shadow-amber-950/30' : 'border-white/10'
+        className={`glass-panel rounded-2xl border shadow-obsidian overflow-hidden ${
+          isTimeTraveling ? 'border-amber-400/50 shadow-amber-950/35' : 'border-white/[0.09]'
         }`}
       >
         {/* Top Control Bar */}

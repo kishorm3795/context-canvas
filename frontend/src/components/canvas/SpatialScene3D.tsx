@@ -210,6 +210,8 @@ const SpatialSceneContent: React.FC = () => {
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId);
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
   const heatmapPalette = useGraphStore((s) => s.heatmapPalette);
+  const theme = useGraphStore((s) => s.theme);
+  const isLight = theme === 'light';
 
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false),
@@ -254,23 +256,23 @@ const SpatialSceneContent: React.FC = () => {
 
   return (
     <>
-      <color attach="background" args={['#08090D']} />
-      <fog attach="fog" args={['#08090D', 16, 36]} />
+      <color attach="background" args={[isLight ? '#FFFFFF' : '#08090D']} />
+      <fog attach="fog" args={[isLight ? '#FFFFFF' : '#08090D', 16, 36]} />
 
-      <ambientLight intensity={0.7} />
-      <directionalLight position={[8, 12, 10]} intensity={1.15} color="#E0F2FE" />
-      <pointLight position={[-6, 4, 6]} intensity={1.4} color="#00F0FF" distance={22} />
-      <pointLight position={[6, -3, 7]} intensity={1.2} color="#A855F7" distance={22} />
+      <ambientLight intensity={isLight ? 1.2 : 0.7} />
+      <directionalLight position={[8, 12, 10]} intensity={1.15} color={isLight ? '#FFFFFF' : '#E0F2FE'} />
+      <pointLight position={[-6, 4, 6]} intensity={isLight ? 0.85 : 1.4} color={isLight ? '#FFFFFF' : '#00F0FF'} distance={22} />
+      <pointLight position={[6, -3, 7]} intensity={isLight ? 0.75 : 1.2} color={isLight ? '#FFFFFF' : '#A855F7'} distance={22} />
 
       <Grid
         position={[0, -4.4, -0.5]}
         args={[40, 40]}
         cellSize={1}
         cellThickness={0.5}
-        cellColor="#1E293B"
+        cellColor={isLight ? '#D4D4D4' : '#1E293B'}
         sectionSize={4}
         sectionThickness={0.9}
-        sectionColor="#0E7490"
+        sectionColor={isLight ? '#000000' : '#0E7490'}
         fadeDistance={24}
         fadeStrength={1.6}
         infiniteGrid

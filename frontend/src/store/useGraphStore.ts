@@ -91,7 +91,7 @@ function hydrateSnapshotPayload(snap: GraphSnapshot): {
   const nodes: Node[] = snap.nodes.map((n) => {
     if (n.type === 'llm_runner') {
       const mode = n.data?.inference_mode;
-      if (mode === 'ollama' || mode === 'fallback') {
+      if (mode === 'ollama' || mode === 'gemini' || mode === 'groq' || mode === 'fallback') {
         inferenceMode = mode;
         fallbackReason =
           typeof n.data?.fallback_reason === 'string' ? n.data.fallback_reason : null;
@@ -256,11 +256,14 @@ export interface GraphState {
   }) => Promise<EvalRegressionGateResponse | null>;
 
   // Phase 6: Hybrid 2D/3D spatial view, D3 palettes, hallucination pruning & Radix KV cache
+  theme: 'dark' | 'light';
   viewMode: '2d' | '3d';
   tilt3d: boolean;
   heatmapPalette: HeatmapPalette;
   radixTree: RadixTreeResponse | null;
   isRadixLoading: boolean;
+  setTheme: (theme: 'dark' | 'light') => void;
+  toggleTheme: () => void;
   setViewMode: (mode: '2d' | '3d') => void;
   setTilt3d: (enabled: boolean) => void;
   setHeatmapPalette: (palette: HeatmapPalette) => void;
@@ -515,6 +518,10 @@ export const useGraphStore = create<GraphState>()(
   isEvalOpen: false,
   evalSuites: [],
 
+  theme:
+    typeof window !== 'undefined' && window.localStorage?.getItem('loom-theme') === 'light'
+      ? 'light'
+      : 'dark',
   viewMode: '2d',
   tilt3d: false,
   heatmapPalette: 'inferno',
@@ -2416,6 +2423,22 @@ export const useGraphStore = create<GraphState>()(
     }
   },
 
+  setTheme: (theme) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage?.setItem('loom-theme', theme);
+      } catch {
+        // ignore storage errors
+      }
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+    set({ theme });
+  },
+  toggleTheme: () => {
+    const next = get().theme === 'dark' ? 'light' : 'dark';
+    get().setTheme(next);
+  },
   setViewMode: (mode) => set({ viewMode: mode }),
   setTilt3d: (enabled) => set({ tilt3d: enabled }),
   setHeatmapPalette: (palette) => set({ heatmapPalette: palette }),
