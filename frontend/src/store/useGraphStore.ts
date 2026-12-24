@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { temporal } from 'zundo';
 import {
   type Connection,
   type Edge,
@@ -31,14 +32,18 @@ import type {
   EvalTarget,
   EvalTestCase,
   GraphSnapshot,
+  HeatmapPalette,
   InferenceMode,
   LLMMetrics,
   NodeTypeString,
+  RadixTreeResponse,
   SnapshotDiffResponse,
   SnapshotSummary,
   SnapshotTimelineResponse,
   TimelineEntry,
+  TokenLogprobItem,
 } from '../types/graph';
+import { pruneHallucinatedTokenList } from '../utils/colorScales';
 import {
   computeLocalDiff,
   estimateTokenCount,
@@ -249,13 +254,27 @@ export interface GraphState {
     minPassRate?: number;
     minAvgScore?: number;
   }) => Promise<EvalRegressionGateResponse | null>;
+
+  // Phase 6: Hybrid 2D/3D spatial view, D3 palettes, hallucination pruning & Radix KV cache
+  viewMode: '2d' | '3d';
+  tilt3d: boolean;
+  heatmapPalette: HeatmapPalette;
+  radixTree: RadixTreeResponse | null;
+  isRadixLoading: boolean;
+  setViewMode: (mode: '2d' | '3d') => void;
+  setTilt3d: (enabled: boolean) => void;
+  setHeatmapPalette: (palette: HeatmapPalette) => void;
+  fetchRadixTree: () => Promise<void>;
+  pruneRadixNode: (nodeId: string) => Promise<boolean>;
+  clearRadixCache: () => Promise<void>;
+  pruneHallucinatedTokens: (nodeId: string) => number;
 }
 
 const INITIAL_NODES: Node[] = [
   {
     id: 'node_sys_1',
     type: 'system',
-    position: { x: 60, y: 80 },
+    position: { x: 60, y: 40 },
     data: {
       title: 'Compliance Persona',
       content:
@@ -267,7 +286,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_ctx_1',
     type: 'context_chunk',
-    position: { x: 60, y: 280 },
+    position: { x: 60, y: 245 },
     data: {
       title: 'RBI Circular §4.2',
       content:
@@ -285,7 +304,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_prompt_1',
     type: 'prompt_query',
-    position: { x: 60, y: 520 },
+    position: { x: 60, y: 585 },
     data: {
       title: 'Incident Reporting Query',
       content:
@@ -296,7 +315,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_llm_1',
     type: 'llm_runner',
-    position: { x: 560, y: 260 },
+    position: { x: 560, y: 255 },
     data: {
       title: 'Runner A (Primary)',
       model: 'llama3.2:1b',
@@ -453,7 +472,9 @@ function serializeEdges(edges: Edge[]) {
   }));
 }
 
-export const useGraphStore = create<GraphState>((set, get) => ({
+export const useGraphStore = create<GraphState>()(
+  temporal(
+    (set, get) => ({
   nodes: INITIAL_NODES,
   edges: INITIAL_EDGES,
   selectedNodeId: null,
@@ -493,6 +514,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   isEvalOpen: false,
   evalSuites: [],
+
+  viewMode: '2d',
+  tilt3d: false,
+  heatmapPalette: 'inferno',
+  radixTree: null,
+  isRadixLoading: false,
   selectedEvalSuiteId: null,
   evalRuns: [],
   activeEvalRun: null,
@@ -1273,13 +1300,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ),
     }));
 
-    const { nodes, edges, maxContextLimit, workspaceId } = get();
+    const { nodes, edges, maxContextLimit, workspaceId, activeBranch } = get();
     const model = typeof targetNode.data?.model === 'string' ? targetNode.data.model : undefined;
     const temperature =
       typeof targetNode.data?.temperature === 'number' ? targetNode.data.temperature : undefined;
     const topP = typeof targetNode.data?.top_p === 'number' ? targetNode.data.top_p : undefined;
+    const parentKvId =
+      typeof targetNode.data?.kv_cache_id === 'string' ? targetNode.data.kv_cache_id : null;
 
     let completedViaDone = false;
+    useGraphStore.temporal.getState().pause();
 
     try {
       await streamInference(
@@ -1292,6 +1322,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           model,
           temperature,
           top_p: topP,
+          logprobs: true,
+          top_logprobs: 3,
+          branch_id: activeBranch,
+          parent_kv_cache_id: parentKvId,
         },
         {
           onStart: (evt) => {
@@ -1308,6 +1342,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
                         inference_mode: evt.inference_mode,
                         fallback_reason: evt.fallback_reason ?? null,
                         total_context_tokens: evt.total_context_tokens,
+                        kv_cache_id: evt.kv_cache_id ?? null,
+                        cached_prefix_tokens: evt.cached_prefix_tokens ?? 0,
+                        cache_hit: Boolean(evt.cache_hit),
+                        token_logprobs: [],
+                        hallucination_count: 0,
                       },
                     }
                   : n
@@ -1318,18 +1357,36 @@ export const useGraphStore = create<GraphState>((set, get) => ({
             if (streamControllers.get(nodeId) !== controller) return;
             set((state) => ({
               activeInferenceMode: evt.inference_mode,
-              nodes: state.nodes.map((n) =>
-                n.id === nodeId
-                  ? {
-                      ...n,
-                      data: {
-                        ...n.data,
-                        output: `${String(n.data?.output ?? '')}${evt.token}`,
-                        inference_mode: evt.inference_mode,
-                      },
-                    }
-                  : n
-              ),
+              nodes: state.nodes.map((n) => {
+                if (n.id !== nodeId) return n;
+                const prevLogprobs = (n.data?.token_logprobs as TokenLogprobItem[] | undefined) ?? [];
+                const nextLogprobs =
+                  typeof evt.logprob === 'number' && typeof evt.prob === 'number'
+                    ? [
+                        ...prevLogprobs,
+                        {
+                          token: evt.token,
+                          index: evt.index,
+                          logprob: evt.logprob,
+                          prob: evt.prob,
+                          top_alternatives: evt.top_alternatives ?? [],
+                          is_hallucination_risk: Boolean(evt.is_hallucination_risk),
+                        },
+                      ]
+                    : prevLogprobs;
+                const nextHallucinations = nextLogprobs.filter((t) => t.is_hallucination_risk).length;
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    output: `${String(n.data?.output ?? '')}${evt.token}`,
+                    inference_mode: evt.inference_mode,
+                    kv_cache_id: evt.kv_cache_id ?? n.data?.kv_cache_id ?? null,
+                    token_logprobs: nextLogprobs,
+                    hallucination_count: nextHallucinations,
+                  },
+                };
+              }),
             }));
           },
           onDone: (evt) => {
@@ -1355,6 +1412,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
                           inference_mode: evt.inference_mode,
                           fallback_reason: evt.fallback_reason ?? null,
                           total_context_tokens: evt.total_context_tokens,
+                          kv_cache_id: evt.kv_cache_id ?? n.data?.kv_cache_id ?? null,
+                          cached_prefix_tokens: evt.cached_prefix_tokens ?? n.data?.cached_prefix_tokens ?? 0,
+                          cache_hit: evt.cache_hit ?? Boolean(n.data?.cache_hit),
+                          token_logprobs: evt.token_logprobs ?? n.data?.token_logprobs ?? [],
+                          hallucination_count: evt.hallucination_count ?? n.data?.hallucination_count ?? 0,
                           is_streaming: false,
                         },
                       }
@@ -1362,6 +1424,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
                 ),
               };
             });
+            void get().fetchRadixTree();
           },
         },
         controller.signal
@@ -1444,6 +1507,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         });
       }
     } finally {
+      useGraphStore.temporal.getState().resume();
       if (streamControllers.get(nodeId) === controller) {
         streamControllers.delete(nodeId);
       }
@@ -2351,4 +2415,82 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       return null;
     }
   },
-}));
+
+  setViewMode: (mode) => set({ viewMode: mode }),
+  setTilt3d: (enabled) => set({ tilt3d: enabled }),
+  setHeatmapPalette: (palette) => set({ heatmapPalette: palette }),
+
+  fetchRadixTree: async () => {
+    set({ isRadixLoading: true });
+    try {
+      const res = await fetch('/api/radix/tree');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const tree = (await res.json()) as RadixTreeResponse;
+      set({ radixTree: tree, isRadixLoading: false });
+    } catch {
+      set({ isRadixLoading: false });
+    }
+  },
+
+  pruneRadixNode: async (nodeId) => {
+    try {
+      const res = await fetch(`/api/radix/nodes/${encodeURIComponent(nodeId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) return false;
+      await get().fetchRadixTree();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  clearRadixCache: async () => {
+    try {
+      const res = await fetch('/api/radix/clear', { method: 'POST' });
+      if (!res.ok) return;
+      const tree = (await res.json()) as RadixTreeResponse;
+      set({ radixTree: tree });
+    } catch {
+      // ignore offline clear failure
+    }
+  },
+
+  pruneHallucinatedTokens: (nodeId) => {
+    const target = get().nodes.find((n) => n.id === nodeId);
+    if (!target) return 0;
+    const rawTokens = (target.data?.token_logprobs as TokenLogprobItem[] | undefined) ?? [];
+    if (rawTokens.length === 0) return 0;
+    const { keptTokens, prunedText, removedCount } = pruneHallucinatedTokenList(rawTokens);
+    if (removedCount === 0) return 0;
+    set((state) => ({
+      isDirty: true,
+      nodes: state.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                output: prunedText,
+                token_logprobs: keptTokens,
+                hallucination_count: 0,
+                pruned_token_count: Number(n.data?.pruned_token_count ?? 0) + removedCount,
+              },
+            }
+          : n
+      ),
+    }));
+    return removedCount;
+  },
+    }),
+    {
+      partialize: (state) => ({
+        nodes: state.nodes,
+        edges: state.edges,
+      }),
+      equality: (past, current) =>
+        past.nodes === current.nodes && past.edges === current.edges,
+      limit: 50,
+    }
+  )
+);

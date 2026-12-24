@@ -8,6 +8,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-flow': ['@xyflow/react'],
+          'vendor-three': ['three', '@react-three/fiber', '@react-three/drei'],
         },
       },
     },

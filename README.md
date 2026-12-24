@@ -93,6 +93,19 @@ Loom splits into:
 - **Eval & Regression Suite HUD (`frontend/src/components/hud/EvalDrawer.tsx`, `frontend/src/utils/evalMath.ts`):**
   - Right-side obsidian glassmorphic drawer (`Evals` toggle in `HeaderBar`, mutually exclusive with `LedgerDrawer`) featuring a searchable/filterable Case × Target scoring matrix with cell inspection & one-click `DiffForkNode` spawning, a Suite/Assertion builder with validation, cloning & case-sensitive toggles, persisted Run History, Regression Diff & CI Gate verdict viewer, and CSV/Markdown report export.
 
+## 2.5 Implemented Phase 6 (3D Spatial View, Zundo Undo/Redo, Logprobs & Radix KV-Cache)
+
+- **Hybrid 2D/3D Spatial Canvas (`frontend/src/components/canvas/SpatialScene3D.tsx`):**
+  - Toggle between the React Flow 2D editor (with optional CSS perspective tilt) and a lazy-loaded **React Three Fiber + Drei** WebGL view featuring frosted-glass 3D node slabs, interactive `<Html>` cards, `<Line>` cubic Bézier attention arcs with signal pulses, and `<OrbitControls>`.
+- **Temporal Undo/Redo (`zundo` in `frontend/src/store/useGraphStore.ts`):**
+  - Tracks graph `{ nodes, edges }` history (limit 50, paused during streaming ticks) with `Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, and HeaderBar Undo/Redo buttons.
+- **Token Logprobs, D3 Perceptual Heatmaps & Hallucination Pruning (`backend/app/inference.py`, `frontend/src/utils/colorScales.ts`):**
+  - Requests Ollama `logprobs: true` + `top_logprobs` and streams `{ token, logprob, prob, top_alternatives, is_hallucination_risk, kv_cache_id }` over SSE (with calibrated deterministic fallback when Ollama is offline or omits logprobs).
+  - Maps heatmaps through **d3-scale / d3-interpolate** (`inferno`, `turbo`, `classic`), highlights low-confidence tokens (`p < 0.35`) in crimson wavy underline, and adds one-click undoable **Prune risk** in `LLMNode`.
+- **RadixAttention Prefix Tree & Optional `llama-cpp-python` Discovery (`backend/app/radix_cache.py`, `backend/app/main.py`):**
+  - Exposes `/api/radix/tree`, `/api/radix/insert`, `/api/radix/fork`, `/api/radix/nodes/{node_id}`, `/api/radix/clear`, and `/api/inference/backends` (`version: "0.6.0"`), with a **Radix KV** tab in `InspectorDrawer`.
+  - Automatically detects optional `llama-cpp-python` + `LLAMA_GGUF_PATH` without requiring C++ build dependencies.
+
 ---
 
 ## 3. Getting Started

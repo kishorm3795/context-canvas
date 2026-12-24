@@ -31,8 +31,8 @@ export const SystemNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   return (
     <div
-      className={`glass-panel w-80 rounded-xl transition-all duration-200 overflow-hidden ${
-        selected ? 'ring-2 ring-emerald-400 shadow-emerald-500/20 shadow-xl' : 'hover:border-emerald-500/40'
+      className={`glass-panel w-[372px] rounded-xl transition-all duration-200 overflow-hidden ${
+        selected ? 'ring-2 ring-emerald-400 shadow-emerald-500/20 shadow-xl' : 'hover:border-emerald-400/45'
       }`}
     >
       <div className="glass-panel-header px-3.5 py-2.5 flex items-center justify-between gap-2 border-b border-emerald-500/20 bg-emerald-950/20">
@@ -53,16 +53,16 @@ export const SystemNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 color: tier.color,
               }}
               title={`Attribution Score: ${(attributionScore * 100).toFixed(1)}% (${tier.label})`}
-              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border"
+              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded border"
             >
               <Sparkles className="w-2.5 h-2.5" />
               {(attributionScore * 100).toFixed(0)}%
             </span>
           )}
-          <span className="flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+          <span className="flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
             <Pin className="w-2.5 h-2.5" /> Pinned
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+          <span className="flex items-center gap-0.5 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-white/5">
             <Hash className="w-2.5 h-2.5" />
             {tokenCount}t
           </span>

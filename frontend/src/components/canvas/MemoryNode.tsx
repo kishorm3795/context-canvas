@@ -76,14 +76,14 @@ export const MemoryNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 color: tier.color,
               }}
               title={`Attribution Score: ${(attributionScore * 100).toFixed(1)}% (${tier.label})`}
-              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border"
+              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded border"
             >
               <Sparkles className="w-2.5 h-2.5" />
               {(attributionScore * 100).toFixed(0)}%
             </span>
           )}
 
-          <span className="flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+          <span className="flex items-center gap-0.5 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-white/5">
             <Hash className="w-2.5 h-2.5" />
             {tokenCount}t
           </span>

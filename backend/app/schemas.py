@@ -342,6 +342,10 @@ class InferenceStreamRequest(BaseModel):
     model: Optional[str] = None
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    logprobs: bool = True
+    top_logprobs: int = Field(default=3, ge=0, le=10)
+    branch_id: str = "main"
+    parent_kv_cache_id: Optional[str] = None
 
 
 class AttributionRequest(BaseModel):
@@ -653,3 +657,82 @@ class EvalRegressionGateResponse(BaseModel):
     candidate_run_id: str
     reasons: List[str] = Field(default_factory=list)
     comparison: EvalRunCompareResponse
+
+
+# ---------------------------------------------------------------------------
+# Phase 6: Token Logprobs, Hallucination Pruning & Radix KV-Cache Schemas
+# ---------------------------------------------------------------------------
+
+
+class TokenAlternative(BaseModel):
+    token: str
+    logprob: float
+    prob: float = Field(ge=0.0, le=1.0)
+
+
+class TokenLogprobItem(BaseModel):
+    token: str
+    index: int = Field(ge=0)
+    logprob: float
+    prob: float = Field(ge=0.0, le=1.0)
+    top_alternatives: List[TokenAlternative] = Field(default_factory=list)
+    is_hallucination_risk: bool = False
+
+
+class RadixNodeSummary(BaseModel):
+    node_id: str
+    kv_cache_id: str
+    parent_id: Optional[str] = None
+    children_ids: List[str] = Field(default_factory=list)
+    branch_id: str = "main"
+    label: str = ""
+    model: str = "llama3.2:1b"
+    token_count: int = 0
+    preview: str = ""
+    hit_count: int = 0
+    depth: int = 0
+    is_pruned: bool = False
+
+
+class RadixCacheStats(BaseModel):
+    total_nodes: int = 0
+    total_cached_tokens: int = 0
+    reused_tokens: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
+    hit_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    pruned_branches: int = 0
+
+
+class RadixTreeResponse(BaseModel):
+    stats: RadixCacheStats
+    nodes: List[RadixNodeSummary] = Field(default_factory=list)
+
+
+class RadixInsertRequest(BaseModel):
+    text: str
+    branch_id: str = "main"
+    model: str = "llama3.2:1b"
+    label: Optional[str] = None
+    parent_kv_cache_id: Optional[str] = None
+
+
+class RadixForkRequest(BaseModel):
+    parent_id: str
+    label: str = "Forked Branch"
+    branch_id: str = "fork"
+    model: str = "llama3.2:1b"
+
+
+class InferenceBackendInfo(BaseModel):
+    id: str
+    name: str
+    available: bool
+    supports_logprobs: bool = False
+    supports_attention_weights: bool = False
+    supports_kv_cache_fork: bool = False
+    details: str = ""
+
+
+class InferenceBackendsResponse(BaseModel):
+    backends: List[InferenceBackendInfo] = Field(default_factory=list)

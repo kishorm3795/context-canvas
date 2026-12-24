@@ -255,6 +255,53 @@ export interface AttributionResponse {
   metrics: LLMMetrics;
 }
 
+export type HeatmapPalette = 'inferno' | 'turbo' | 'classic';
+
+export interface TokenAlternative {
+  token: string;
+  logprob: number;
+  prob: number;
+}
+
+export interface TokenLogprobItem {
+  token: string;
+  index: number;
+  logprob: number;
+  prob: number;
+  top_alternatives: TokenAlternative[];
+  is_hallucination_risk: boolean;
+}
+
+export interface RadixNodeSummary {
+  node_id: string;
+  kv_cache_id: string;
+  parent_id?: string | null;
+  children_ids: string[];
+  branch_id: string;
+  label: string;
+  model: string;
+  token_count: number;
+  preview: string;
+  hit_count: number;
+  depth: number;
+  is_pruned: boolean;
+}
+
+export interface RadixCacheStats {
+  total_nodes: number;
+  total_cached_tokens: number;
+  reused_tokens: number;
+  cache_hits: number;
+  cache_misses: number;
+  hit_rate: number;
+  pruned_branches: number;
+}
+
+export interface RadixTreeResponse {
+  stats: RadixCacheStats;
+  nodes: RadixNodeSummary[];
+}
+
 export interface StreamStartEvent {
   target_id: string;
   model: string;
@@ -262,6 +309,9 @@ export interface StreamStartEvent {
   fallback_reason?: string | null;
   total_context_tokens: number;
   assembled_prompt: string;
+  kv_cache_id?: string | null;
+  cached_prefix_tokens?: number;
+  cache_hit?: boolean;
 }
 
 export interface StreamTokenEvent {
@@ -269,6 +319,11 @@ export interface StreamTokenEvent {
   index: number;
   elapsed_ms: number;
   inference_mode: InferenceMode;
+  kv_cache_id?: string | null;
+  logprob?: number;
+  prob?: number;
+  top_alternatives?: TokenAlternative[];
+  is_hallucination_risk?: boolean;
 }
 
 export interface StreamDoneEvent {
@@ -279,6 +334,11 @@ export interface StreamDoneEvent {
   output: string;
   total_context_tokens: number;
   metrics: LLMMetrics;
+  kv_cache_id?: string | null;
+  cached_prefix_tokens?: number;
+  cache_hit?: boolean;
+  hallucination_count?: number;
+  token_logprobs?: TokenLogprobItem[];
 }
 
 export interface SerializedCanvasNode {
@@ -310,6 +370,10 @@ export interface InferenceStreamRequest {
   model?: string | null;
   temperature?: number | null;
   top_p?: number | null;
+  logprobs?: boolean;
+  top_logprobs?: number;
+  branch_id?: string;
+  parent_kv_cache_id?: string | null;
 }
 
 export interface AttributionRequest {
@@ -322,6 +386,10 @@ export interface AttributionRequest {
   model?: string | null;
   temperature?: number | null;
   top_p?: number | null;
+  logprobs?: boolean;
+  top_logprobs?: number;
+  branch_id?: string;
+  parent_kv_cache_id?: string | null;
 }
 
 export interface BranchSummary {

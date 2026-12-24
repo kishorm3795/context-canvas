@@ -161,7 +161,7 @@ def test_eval_suite_crud_and_health(tmp_path, monkeypatch):
         health = client.get("/api/health")
         assert health.status_code == 200
         h = health.json()
-        assert h["version"] == "0.5.0"
+        assert tuple(int(part) for part in h["version"].split(".")) >= (0, 5, 0)
         assert "eval_suite" in h["features"]
         assert "regression_matrix" in h["features"]
 
