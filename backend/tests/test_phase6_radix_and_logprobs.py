@@ -90,7 +90,7 @@ def test_sse_logprobs_alternatives_and_radix_kv_cache_fallback(tmp_path, monkeyp
         assert "token_logprobs" in health["features"]
 
         backends = client.get("/api/inference/backends").json()["backends"]
-        assert {b["id"] for b in backends} == {"ollama", "llama_cpp", "fallback"}
+        assert {b["id"] for b in backends} == {"ollama", "gemini", "groq", "llama_cpp", "fallback"}
         assert get_llama_cpp_status().supports_attention_weights is True
 
         prompt = "System: regulatory audit. Entities must report cyber incidents within 6 hours."
