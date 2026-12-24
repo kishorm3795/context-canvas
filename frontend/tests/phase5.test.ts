@@ -200,6 +200,39 @@ describe('evalMath helpers', () => {
       formatAssertionRule({ id: 'b', type: 'json_valid', label: 'json', weight: 1 }),
       'valid JSON'
     );
+    assert.equal(
+      formatAssertionRule({
+        id: 'c',
+        type: 'regex',
+        label: 'exact',
+        value: 'CERT-In',
+        case_sensitive: true,
+        weight: 1,
+      }),
+      'matches /CERT-In/'
+    );
+    assert.equal(
+      formatAssertionRule({
+        id: 'd',
+        type: 'contains',
+        label: 'exact-text',
+        value: 'CERT-In',
+        case_sensitive: true,
+        weight: 1,
+      }),
+      'contains "CERT-In" (case-sensitive)'
+    );
+    assert.equal(
+      formatAssertionRule({
+        id: 'e',
+        type: 'not_contains',
+        label: 'no-exact',
+        value: 'TODO',
+        case_sensitive: true,
+        weight: 1,
+      }),
+      'excludes "TODO" (case-sensitive)'
+    );
   });
 
   it('builds matrix rows and exports markdown with regression comparison', () => {
@@ -376,8 +409,27 @@ describe('useGraphStore Phase 5 eval state & actions', () => {
     const matrix = buildMatrixRows(run);
 
     const csvText = buildExportCsv(run);
-    assert.match(csvText, /^run_id,suite_name,case_id,/);
+    assert.match(csvText, /^run_id,suite_name,case_id,.*,reference_similarity,inference_mode,output/);
     assert.match(csvText, /6-Hour Reporting Window/);
+
+    // Verify formula-injection neutralization (including leading whitespace) and Markdown escaping
+    const trickyRun: EvalRun = {
+      ...run,
+      results: [
+        {
+          ...run.results[0],
+          case_name: 'Pipe | Case\nLine2',
+          output: '  =HYPERLINK("http://example.com")',
+          reference_similarity: 0.875,
+        },
+      ],
+      targets: [{ ...run.targets[0], label: 'Branch | A' }],
+    };
+    assert.match(buildExportCsv(trickyRun), /"'  =HYPERLINK\(""http:\/\/example\.com""\)"/);
+    assert.match(buildExportCsv(trickyRun), /,0\.8750,/);
+    const trickyMd = buildExportMarkdown(trickyRun);
+    assert.match(trickyMd, /\| Test Case \| Branch \\\| A \|/);
+    assert.match(trickyMd, /\| Pipe \\\| Case Line2 \|/);
 
     const failedOnly = filterMatrixRows(matrix.rows, { onlyFailed: true });
     assert.equal(failedOnly.length, 1);

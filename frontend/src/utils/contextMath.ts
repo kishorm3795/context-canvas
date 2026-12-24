@@ -79,13 +79,22 @@ export function computeLocalDiff(
   const wordsA = textA.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   const wordsB = textB.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 
+  let seq = 1;
+  let cos = 1;
+  let bg = 1;
   let sim = 1;
   if (!textA.trim() && !textB.trim()) {
+    seq = 1;
+    cos = 1;
+    bg = 1;
     sim = 1;
   } else if (!textA.trim() || !textB.trim()) {
+    seq = 0;
+    cos = 0;
+    bg = 0;
     sim = 0;
   } else if (textA !== textB) {
-    const seq = m + n > 0 ? (2 * matched) / (m + n) : 1;
+    seq = m + n > 0 ? (2 * matched) / (m + n) : 1;
     const freqA = new Map<string, number>();
     const freqB = new Map<string, number>();
     wordsA.forEach((w) => freqA.set(w, (freqA.get(w) ?? 0) + 1));
@@ -101,8 +110,31 @@ export function computeLocalDiff(
     freqB.forEach((vb) => {
       magB += vb * vb;
     });
-    const cos = magA > 0 && magB > 0 ? dot / (Math.sqrt(magA) * Math.sqrt(magB)) : 0;
-    sim = Math.min(1, Math.max(0, Number((0.55 * cos + 0.45 * seq).toFixed(4))));
+    cos = magA > 0 && magB > 0 ? dot / (Math.sqrt(magA) * Math.sqrt(magB)) : 0;
+
+    // Match backend diff_engine._bigram_jaccard (unigram fallback when < 2 words)
+    const setA = new Set<string>(
+      wordsA.length < 2 || wordsB.length < 2
+        ? wordsA
+        : wordsA.slice(0, -1).map((w, idx) => `${w}\0${wordsA[idx + 1]}`)
+    );
+    const setB = new Set<string>(
+      wordsA.length < 2 || wordsB.length < 2
+        ? wordsB
+        : wordsB.slice(0, -1).map((w, idx) => `${w}\0${wordsB[idx + 1]}`)
+    );
+    if (setA.size === 0 && setB.size === 0) {
+      bg = 1;
+    } else {
+      let overlap = 0;
+      setA.forEach((item) => {
+        if (setB.has(item)) overlap++;
+      });
+      const union = setA.size + setB.size - overlap;
+      bg = union > 0 ? overlap / union : 0;
+    }
+
+    sim = Math.min(1, Math.max(0, 0.45 * cos + 0.35 * seq + 0.2 * bg));
   }
 
   const tokA = estimateTokenCount(textA);
@@ -121,10 +153,10 @@ export function computeLocalDiff(
   ).slice(0, 10);
 
   return {
-    semantic_similarity: sim,
-    sequence_similarity: sim,
-    cosine_similarity: sim,
-    bigram_similarity: sim,
+    semantic_similarity: Number(sim.toFixed(4)),
+    sequence_similarity: Number(seq.toFixed(4)),
+    cosine_similarity: Number(cos.toFixed(4)),
+    bigram_similarity: Number(bg.toFixed(4)),
     branch_a_tokens: tokA,
     branch_b_tokens: tokB,
     token_delta: tokB - tokA,
