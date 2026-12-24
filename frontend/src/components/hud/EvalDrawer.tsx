@@ -384,16 +384,20 @@ export const EvalDrawer: React.FC = () => {
     <aside
       role="dialog"
       aria-label="Automated Eval & Regression Suite"
-      className="absolute top-3 right-4 bottom-4 w-[480px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/10 shadow-2xl flex flex-col overflow-hidden"
+      className="loom-drawer-right absolute top-3 right-4 bottom-4 w-[480px] max-w-[calc(100vw-2rem)] z-30 glass-panel rounded-2xl border border-white/[0.09] shadow-obsidian flex flex-col overflow-hidden"
     >
+      <div
+        aria-hidden="true"
+        className="h-[2px] w-full bg-gradient-to-r from-transparent via-emerald-400/85 to-transparent shrink-0"
+      />
       {/* Header */}
-      <div className="glass-panel-header px-4 py-3 flex items-center justify-between border-b border-white/10">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+      <div className="glass-panel-header px-4 py-3 flex items-center justify-between border-b border-white/[0.08]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 flex items-center justify-center shrink-0">
             <FlaskConical className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-xs font-mono font-bold tracking-wider text-slate-100 uppercase truncate">
+            <h2 className="text-[13px] font-display font-semibold tracking-wide text-slate-100 truncate">
               Eval & Regression Suite
             </h2>
             <p className="text-[10px] font-mono text-slate-400 truncate">

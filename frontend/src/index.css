@@ -5,95 +5,242 @@
 @layer base {
   html,
   body {
-    background-color: #08090D;
-    color: #F3F4F6;
+    background-color: #06070B;
+    color: #F1F5F9;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 }
 
-/* Atmospheric obsidian depth & subtle film grain behind spatial canvas */
+/* ==========================================================================
+   DARK MODE — OBSIDIAN ATELIER (Default)
+   ========================================================================== */
 .loom-canvas-backdrop {
   background:
-    radial-gradient(60% 42% at 50% 0%, rgba(0, 240, 255, 0.065), transparent 70%),
-    radial-gradient(45% 40% at 86% 68%, rgba(168, 85, 247, 0.055), transparent 72%),
-    radial-gradient(40% 35% at 14% 78%, rgba(0, 255, 157, 0.032), transparent 70%),
-    #08090D;
+    radial-gradient(52% 38% at 50% -4%, rgba(34, 211, 238, 0.075), transparent 72%),
+    radial-gradient(38% 36% at 88% 72%, rgba(167, 139, 250, 0.065), transparent 72%),
+    radial-gradient(36% 32% at 10% 82%, rgba(52, 211, 153, 0.04), transparent 70%),
+    linear-gradient(180deg, #07090F 0%, #05060A 100%);
 }
 
 .loom-grain-overlay {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 180px 180px;
-  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  opacity: 0.025;
   mix-blend-mode: overlay;
 }
 
 .loom-vignette {
-  background: radial-gradient(ellipse at center, transparent 52%, rgba(4, 6, 10, 0.58) 100%);
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(3, 4, 8, 0.68) 100%);
 }
 
-/* Liquid Obsidian Glassmorphism with dual specular refraction */
+/* Sculpted Obsidian Glass Surface */
 .glass-panel {
-  background: linear-gradient(180deg, rgba(22, 27, 40, 0.86) 0%, rgba(13, 17, 26, 0.88) 100%);
-  backdrop-filter: blur(20px) saturate(185%);
-  -webkit-backdrop-filter: blur(20px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(
+    180deg,
+    rgba(21, 26, 40, 0.88) 0%,
+    rgba(13, 16, 26, 0.92) 100%
+  );
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
   box-shadow:
-    0 12px 40px -8px rgba(0, 0, 0, 0.62),
-    0 2px 6px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.03);
+    0 18px 44px -10px rgba(0, 0, 0, 0.72),
+    0 4px 12px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.025);
 }
 
 .glass-panel-header {
-  background: linear-gradient(180deg, rgba(30, 38, 56, 0.68) 0%, rgba(20, 25, 38, 0.52) 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.035) 0%,
+    rgba(255, 255, 255, 0.008) 100%
+  );
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
 }
 
-/* Subtle HUD signal-flow animation on active attribution edges */
+/* Recessed Well for Code, Textareas, and Telemetry Readouts */
+.loom-recessed {
+  background: rgba(6, 8, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.42);
+}
+
+/* Node Card Shell with refined hover lift */
+.loom-node-card {
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+  animation: loom-node-pop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes loom-node-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Drawer & Overlay Spring Entrances */
+@keyframes loom-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes loom-slide-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.loom-drawer-right {
+  animation: loom-slide-in-right 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.loom-drawer-top {
+  animation: loom-slide-in-top 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Animated Signal Flow on Edges */
 @keyframes loom-dash-flow {
   to {
-    stroke-dashoffset: -24;
+    stroke-dashoffset: -28;
   }
 }
 
 .loom-edge-flow {
-  stroke-dasharray: 8 4;
-  animation: loom-dash-flow 1.4s linear infinite;
+  stroke-dasharray: 6 8;
+  animation: loom-dash-flow 1.35s linear infinite;
 }
 
-/* React Flow Overrides */
+/* Luminous Streaming Ring for Active LLM Runner */
+@keyframes loom-stream-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1.5px rgba(34, 211, 238, 0.7),
+      0 0 28px -4px rgba(34, 211, 238, 0.4),
+      0 18px 44px -10px rgba(0, 0, 0, 0.72);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(167, 139, 250, 0.85),
+      0 0 38px -2px rgba(167, 139, 250, 0.5),
+      0 18px 44px -10px rgba(0, 0, 0, 0.72);
+  }
+}
+
+.loom-streaming-glow {
+  animation: loom-stream-pulse 2s ease-in-out infinite;
+}
+
+/* Primary CTA Sheen Sweep */
+.loom-cta-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.loom-cta-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.32) 48%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.loom-cta-primary:hover::after {
+  transform: translateX(120%);
+}
+
+/* Custom Sleek Range Slider */
+input[type='range'].loom-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  outline: none;
+}
+
+input[type='range'].loom-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: currentColor;
+  border: 2px solid #06070B;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 10px currentColor;
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+input[type='range'].loom-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.22);
+}
+
+/* React Flow Overrides — Precision Ports & Controls */
 .react-flow__background {
   background-color: transparent !important;
 }
 
 .react-flow__handle {
-  width: 10px !important;
-  height: 10px !important;
+  width: 11px !important;
+  height: 11px !important;
   border-radius: 50% !important;
-  border: 2px solid #08090D !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 10px currentColor;
-  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.18s ease;
+  border: 2px solid #06070B !important;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.16), 0 0 12px currentColor;
+  transition:
+    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
 }
 
 .react-flow__handle:hover {
-  transform: scale(1.38);
+  transform: scale(1.42);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35), 0 0 18px currentColor;
 }
 
 .react-flow__controls {
-  background: rgba(13, 17, 26, 0.8) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  border-radius: 12px !important;
+  background: rgba(11, 14, 22, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 14px !important;
   overflow: hidden !important;
-  backdrop-filter: blur(18px) saturate(180%) !important;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
 }
 
 .react-flow__controls-button {
   background: transparent !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
   color: #94A3B8 !important;
+  width: 30px !important;
+  height: 30px !important;
   transition: background-color 0.15s ease, color 0.15s ease !important;
 }
 
@@ -102,45 +249,257 @@
 }
 
 .react-flow__controls-button:hover {
-  background: rgba(0, 240, 255, 0.1) !important;
-  color: #E2E8F0 !important;
+  background: rgba(34, 211, 238, 0.12) !important;
+  color: #F1F5F9 !important;
 }
 
 .react-flow__minimap {
-  background: rgba(11, 14, 22, 0.82) !important;
-  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  background: rgba(9, 12, 19, 0.85) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
   border-radius: 14px !important;
-  backdrop-filter: blur(18px) saturate(180%) !important;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
 }
 
-/* Custom Scrollbar */
+/* Custom Hairline Scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(8, 9, 13, 0.6);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.24);
 }
 
-/* Focus-visible outline (design-system.md §6) */
+/* Accessible Focus Rings */
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [role='button']:focus-visible {
-  outline: 2px solid #00F0FF;
+  outline: 2px solid #22D3EE;
   outline-offset: 2px;
 }
 
-/* Reduced Motion Accessibility (design-system.md §6) */
+/* ==========================================================================
+   LIGHT / WHITE MODE ONLY — 50/50 PURE #FFFFFF & #000000 HARSH TECHNICAL
+   Activated strictly via <html data-theme="light">
+   ========================================================================== */
+html[data-theme='light'],
+html[data-theme='light'] body {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+html[data-theme='light'] .loom-canvas-backdrop {
+  background: #FFFFFF !important;
+}
+
+html[data-theme='light'] .loom-grain-overlay,
+html[data-theme='light'] .loom-vignette {
+  display: none !important;
+}
+
+html[data-theme='light'] header.gsap-header {
+  background: #FFFFFF !important;
+  border-bottom: 1.5px solid #000000 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme='light'] .glass-panel {
+  background: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 2px !important;
+  box-shadow: 4px 4px 0px #000000 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-theme='light'] .loom-node-card {
+  border-radius: 2px !important;
+}
+
+html[data-theme='light'] .loom-node-card:hover {
+  box-shadow: 6px 6px 0px #000000 !important;
+}
+
+/* 50/50 Inverted Header Strip: Pure Black Header on Pure White Card */
+html[data-theme='light'] .glass-panel-header {
+  background: #000000 !important;
+  color: #FFFFFF !important;
+  border-bottom: 1.5px solid #000000 !important;
+}
+
+html[data-theme='light'] .glass-panel-header,
+html[data-theme='light'] .glass-panel-header * {
+  color: #FFFFFF !important;
+}
+
+html[data-theme='light'] .glass-panel-header button:hover {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+html[data-theme='light'] .glass-panel-header button:hover * {
+  color: #000000 !important;
+}
+
+html[data-theme='light'] .glass-panel-header select {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  border: 1px solid #FFFFFF !important;
+  border-radius: 2px !important;
+}
+
+html[data-theme='light'] .loom-recessed {
+  background: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 2px !important;
+  box-shadow: none !important;
+  color: #000000 !important;
+}
+
+/* Surface & Text Inversion in Pure White Mode */
+html[data-theme='light'] [class*='bg-slate-950'],
+html[data-theme='light'] [class*='bg-slate-900'],
+html[data-theme='light'] [class*='bg-slate-800'],
+html[data-theme='light'] [class*='bg-[#070910]'],
+html[data-theme='light'] [class*='bg-[#0D101B]'],
+html[data-theme='light'] [class*='bg-[#08090D]'],
+html[data-theme='light'] [class*='bg-black'] {
+  background-color: #FFFFFF !important;
+}
+
+html[data-theme='light'] [class*='bg-white/[0.0'] {
+  background-color: rgba(0, 0, 0, 0.04) !important;
+}
+
+html[data-theme='light'] [class*='border-white'] {
+  border-color: #000000 !important;
+}
+
+html[data-theme='light'] [class*='divide-white'] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(0, 0, 0, 0.25) !important;
+}
+
+html[data-theme='light'] .text-slate-100,
+html[data-theme='light'] .text-slate-200,
+html[data-theme='light'] .text-slate-300,
+html[data-theme='light'] .text-white {
+  color: #000000 !important;
+}
+
+html[data-theme='light'] .text-slate-400,
+html[data-theme='light'] .text-slate-500 {
+  color: #333333 !important;
+}
+
+/* Re-preserve white text inside inverted pure black headers */
+html[data-theme='light'] .glass-panel-header,
+html[data-theme='light'] .glass-panel-header * {
+  color: #FFFFFF !important;
+}
+
+/* Primary CTA in White Mode: Pure Black Block */
+html[data-theme='light'] .loom-cta-primary {
+  background: #000000 !important;
+  color: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0px rgba(0, 0, 0, 0.35) !important;
+}
+
+html[data-theme='light'] .loom-cta-primary::after {
+  display: none !important;
+}
+
+html[data-theme='light'] .loom-cta-primary:hover {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  box-shadow: 4px 4px 0px #000000 !important;
+}
+
+html[data-theme='light'] .loom-streaming-glow {
+  animation: none !important;
+  box-shadow: 0 0 0 2px #000000, 6px 6px 0px #000000 !important;
+}
+
+html[data-theme='light'] input[type='range'].loom-slider {
+  border-radius: 0px !important;
+  background: rgba(0, 0, 0, 0.28) !important;
+}
+
+html[data-theme='light'] input[type='range'].loom-slider::-webkit-slider-thumb {
+  border-radius: 0px !important;
+  background: #000000 !important;
+  border: 1.5px solid #FFFFFF !important;
+  box-shadow: none !important;
+}
+
+html[data-theme='light'] .react-flow__handle {
+  border-radius: 0px !important;
+  background: #000000 !important;
+  border: 2px solid #FFFFFF !important;
+  box-shadow: 0 0 0 1px #000000 !important;
+}
+
+html[data-theme='light'] .react-flow__controls {
+  background: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0px #000000 !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme='light'] .react-flow__controls-button {
+  background: #FFFFFF !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.25) !important;
+  color: #000000 !important;
+}
+
+html[data-theme='light'] .react-flow__controls-button:hover {
+  background: #000000 !important;
+  color: #FFFFFF !important;
+}
+
+html[data-theme='light'] .react-flow__minimap {
+  background: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+  border-radius: 2px !important;
+  box-shadow: 3px 3px 0px #000000 !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme='light'] ::-webkit-scrollbar-track {
+  background: #FFFFFF;
+}
+
+html[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 0px;
+}
+
+html[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+  background: #000000;
+}
+
+html[data-theme='light'] button:focus-visible,
+html[data-theme='light'] select:focus-visible,
+html[data-theme='light'] input:focus-visible,
+html[data-theme='light'] textarea:focus-visible,
+html[data-theme='light'] [role='button']:focus-visible {
+  outline: 2px solid #000000;
+  outline-offset: 2px;
+}
+
+/* Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -151,8 +510,12 @@ textarea:focus-visible,
     scroll-behavior: auto !important;
   }
 
-  .loom-edge-flow {
-    animation: none;
+  .loom-edge-flow,
+  .loom-streaming-glow,
+  .loom-node-card,
+  .loom-drawer-right,
+  .loom-drawer-top {
+    animation: none !important;
   }
 
   .react-flow__handle:hover {

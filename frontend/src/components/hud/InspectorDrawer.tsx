@@ -19,7 +19,6 @@ import {
 import { useGraphStore } from '../../store/useGraphStore';
 import { getAttributionColorTier } from '../../utils/streamClient';
 import { TokenHeatmap } from '../canvas/TokenHeatmap';
-import SpotlightCard from '../ui/SpotlightCard/SpotlightCard';
 
 export const InspectorDrawer: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -75,88 +74,73 @@ export const InspectorDrawer: React.FC = () => {
   };
 
   return (
-    <div className="gsap-inspector absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[95%] max-w-3xl">
-      <SpotlightCard
-        theme="dark"
-        spotlightColor="#00F0FF"
-        intensity={0.09}
-        spotlightSize={280}
-        borderGlow={0.62}
-        proximity={55}
-        grain={0.03}
-        className="!rounded-xl !p-0 overflow-hidden backdrop-blur-2xl transition-all duration-300"
-        style={
-          {
-            '--spotlight-card-surface': 'rgba(13, 17, 26, 0.84)',
-            '--spotlight-card-border': 'rgba(255, 255, 255, 0.10)',
-            '--spotlight-card-shadow':
-              '0 14px 40px -6px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
-          } as React.CSSProperties
-        }
-      >
+    <div className="gsap-inspector absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(700px,calc(100vw-22rem))]">
+      <div className="glass-panel rounded-2xl overflow-hidden transition-all duration-300">
         {/* Toggle Bar */}
-        <div
+        <button
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="glass-panel-header px-4 py-2.5 flex items-center justify-between cursor-pointer hover:bg-slate-800/45 transition-colors select-none"
+          aria-expanded={isOpen}
+          className="w-full glass-panel-header px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.04] transition-colors select-none text-left"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Terminal className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="text-xs font-mono font-semibold text-slate-200 truncate">
-              TELEMETRY & ASSEMBLED CONTEXT INSPECTOR
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-6 h-6 rounded-lg bg-cyan-400/12 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+              <Terminal className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-[12px] font-display font-semibold tracking-wide text-slate-100 truncate">
+              Context & Telemetry Inspector
             </span>
             {compileResult && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                {displayedIncluded.length} nodes active
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0 tabular-nums">
+                {displayedIncluded.length} active
               </span>
             )}
             {attributedCount > 0 && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 shrink-0">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-400/25 shrink-0 tabular-nums">
                 {attributedCount} attributed
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10px] font-mono text-slate-400">
-              {isOpen ? 'Collapse' : 'Expand Inspector'}
+          <div className="flex items-center gap-1.5 shrink-0 text-slate-400">
+            <span className="text-[10px] font-mono hidden sm:inline">
+              {isOpen ? 'Collapse' : 'Inspect'}
             </span>
-            {isOpen ? (
-              <ChevronDown className="w-4 h-4 text-slate-400" />
-            ) : (
-              <ChevronUp className="w-4 h-4 text-slate-400" />
-            )}
+            {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </div>
-        </div>
+        </button>
 
         {/* Collapsible Content */}
         {isOpen && (
-          <div className="p-4 space-y-3 max-h-80 overflow-y-auto bg-slate-950/70 border-t border-white/5">
-            {/* Inspector View Tabs */}
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/5">
-              <div className="flex items-center gap-1.5">
+          <div className="p-4 space-y-3.5 max-h-80 overflow-y-auto bg-[#070910]/85 border-t border-white/[0.06]">
+            {/* Segmented Pill Tabs */}
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.06]">
+              <div className="flex items-center gap-1 bg-black/45 p-0.5 rounded-xl border border-white/[0.07]">
                 <button
+                  type="button"
                   onClick={() => setActiveTab('prompt')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-mono transition-colors ${
                     activeTab === 'prompt'
-                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 font-semibold'
-                      : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-white/5'
+                      ? 'bg-cyan-400/18 text-cyan-200 border border-cyan-400/35 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <Terminal className="w-3 h-3" />
                   Prompt & Nodes
                 </button>
                 <button
+                  type="button"
                   onClick={() => setActiveTab('attribution')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-mono transition-colors ${
                     activeTab === 'attribution'
-                      ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40 font-semibold'
-                      : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-white/5'
+                      ? 'bg-purple-500/22 text-purple-200 border border-purple-400/35 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <Flame className="w-3 h-3" />
-                  Attribution & Heatmap
+                  Attribution
                   {attributedCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded bg-purple-500/30 text-purple-200 text-[10px]">
+                    <span className="px-1.5 rounded-full bg-purple-500/30 text-purple-200 text-[9.5px] tabular-nums">
                       {attributedCount}
                     </span>
                   )}
@@ -167,16 +151,16 @@ export const InspectorDrawer: React.FC = () => {
                     setActiveTab('radix');
                     void fetchRadixTree();
                   }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-mono transition-colors ${
                     activeTab === 'radix'
-                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-semibold'
-                      : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-white/5'
+                      ? 'bg-emerald-500/18 text-emerald-200 border border-emerald-400/35 font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <Database className="w-3 h-3" />
                   Radix KV
                   {radixTree && radixTree.stats.total_nodes > 1 && (
-                    <span className="px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-200 text-[10px] tabular-nums">
+                    <span className="px-1.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9.5px] tabular-nums">
                       {Math.round(radixTree.stats.hit_rate * 100)}%
                     </span>
                   )}
@@ -185,15 +169,15 @@ export const InspectorDrawer: React.FC = () => {
 
               {activeInferenceMode && (
                 <div className="text-[10px] font-mono flex items-center gap-1.5">
-                  {activeInferenceMode === 'ollama' ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  {activeInferenceMode === 'ollama' || activeInferenceMode === 'gemini' || activeInferenceMode === 'groq' ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
                       <Radio className="w-2.5 h-2.5" />
-                      ollama
+                      {activeInferenceMode}
                     </span>
                   ) : (
                     <span
                       title={lastFallbackReason || 'Fallback mode active'}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 cursor-help"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/25 cursor-help"
                     >
                       <AlertTriangle className="w-2.5 h-2.5" />
                       fallback
@@ -206,18 +190,25 @@ export const InspectorDrawer: React.FC = () => {
             {activeTab === 'radix' ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                  <div className="flex flex-wrap items-center gap-2 text-slate-300 tabular-nums">
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-white/10">
+                  <div className="flex flex-wrap items-center gap-1.5 text-slate-300 tabular-nums">
+                    <span className="px-2.5 py-1 rounded-lg loom-recessed">
                       Nodes: <strong className="text-cyan-300">{radixTree?.stats.total_nodes ?? 1}</strong>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-white/10">
-                      Cached: <strong className="text-amber-300">{radixTree?.stats.total_cached_tokens ?? 0}t</strong>
+                    <span className="px-2.5 py-1 rounded-lg loom-recessed">
+                      Cached:{' '}
+                      <strong className="text-amber-300">
+                        {radixTree?.stats.total_cached_tokens ?? 0}t
+                      </strong>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-white/10">
-                      Reused: <strong className="text-emerald-300">{radixTree?.stats.reused_tokens ?? 0}t</strong>
+                    <span className="px-2.5 py-1 rounded-lg loom-recessed">
+                      Reused:{' '}
+                      <strong className="text-emerald-300">
+                        {radixTree?.stats.reused_tokens ?? 0}t
+                      </strong>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                      Hit Rate: <strong>{Math.round((radixTree?.stats.hit_rate ?? 0) * 100)}%</strong>
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-400/25 text-emerald-300">
+                      Hit Rate:{' '}
+                      <strong>{Math.round((radixTree?.stats.hit_rate ?? 0) * 100)}%</strong>
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -225,14 +216,16 @@ export const InspectorDrawer: React.FC = () => {
                       type="button"
                       onClick={() => void fetchRadixTree()}
                       aria-label="Refresh Radix KV Tree"
-                      className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/10"
+                      className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 border border-white/[0.08] transition-colors"
                     >
-                      <RefreshCw className={`w-3 h-3 ${isRadixLoading ? 'motion-safe:animate-spin' : ''}`} />
+                      <RefreshCw
+                        className={`w-3 h-3 ${isRadixLoading ? 'motion-safe:animate-spin' : ''}`}
+                      />
                     </button>
                     <button
                       type="button"
                       onClick={() => void clearRadixCache()}
-                      className="px-2 py-1 rounded bg-slate-900 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/10 transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/[0.08] transition-colors"
                     >
                       Clear
                     </button>
@@ -245,7 +238,7 @@ export const InspectorDrawer: React.FC = () => {
                       <div
                         key={node.node_id}
                         style={{ marginLeft: `${Math.min(node.depth, 5) * 14}px` }}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/75 border border-white/10 text-[10px] font-mono"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl loom-recessed text-[10px] font-mono"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
@@ -253,7 +246,7 @@ export const InspectorDrawer: React.FC = () => {
                             <span className="text-slate-500">{node.kv_cache_id}</span>
                             <span className="text-emerald-300 tabular-nums">{node.token_count}t</span>
                             {node.hit_count > 1 && (
-                              <span className="px-1 rounded bg-emerald-500/15 text-emerald-300 tabular-nums">
+                              <span className="px-1.5 rounded-full bg-emerald-500/15 text-emerald-300 tabular-nums">
                                 {node.hit_count}x hit
                               </span>
                             )}
@@ -268,7 +261,7 @@ export const InspectorDrawer: React.FC = () => {
                             onClick={() => void pruneRadixNode(node.node_id)}
                             aria-label={`Prune Radix branch ${node.label}`}
                             title="Prune KV-cache subtree"
-                            className="p-1 rounded bg-slate-950 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-white/5 shrink-0"
+                            className="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 shrink-0 transition-colors"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -286,16 +279,17 @@ export const InspectorDrawer: React.FC = () => {
               compileResult ? (
                 <>
                   {branchEntries.length > 1 && (
-                    <div className="flex items-center gap-1.5 flex-wrap pb-1 border-b border-white/5">
+                    <div className="flex items-center gap-1.5 flex-wrap pb-1.5 border-b border-white/[0.06]">
                       <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1 mr-1">
                         <GitBranch className="w-3 h-3 text-purple-400" /> Branch:
                       </span>
                       <button
+                        type="button"
                         onClick={() => setSelectedBranchId('__all__')}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${
                           selectedBranchId === '__all__'
-                            ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
-                            : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                            ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/35'
+                            : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
                         }`}
                       >
                         Full DAG ({compileResult.total_context_tokens}t)
@@ -303,11 +297,12 @@ export const InspectorDrawer: React.FC = () => {
                       {branchEntries.map((branch) => (
                         <button
                           key={branch.target_id}
+                          type="button"
                           onClick={() => setSelectedBranchId(branch.target_id)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${
                             selectedBranchId === branch.target_id
-                              ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
-                              : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                              ? 'bg-purple-500/22 text-purple-200 border border-purple-400/35'
+                              : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
                           }`}
                         >
                           {branch.target_title} ({branch.total_context_tokens}t)
@@ -317,57 +312,60 @@ export const InspectorDrawer: React.FC = () => {
                   )}
 
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono text-slate-400 uppercase tracking-wider">
-                      Assembled Linear Prompt:
+                    <span className="text-[10px] font-mono text-slate-400 uppercase tracking-[0.14em]">
+                      Assembled Linear Prompt
                     </span>
                     <button
+                      type="button"
                       onClick={copyPrompt}
-                      className="flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                      className="flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] transition-colors"
                     >
                       {copied ? (
                         <Check className="w-3 h-3 text-emerald-400" />
                       ) : (
-                        <Copy className="w-3 h-3" />
+                        <Copy className="w-3 h-3 text-cyan-300" />
                       )}
-                      {copied ? 'Copied' : 'Copy Full Prompt'}
+                      {copied ? 'Copied' : 'Copy Prompt'}
                     </button>
                   </div>
 
-                  <pre className="p-3 rounded-lg bg-slate-900 border border-white/5 text-xs font-mono text-cyan-200/90 whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto">
+                  <pre className="p-3 rounded-xl loom-recessed text-xs font-mono text-cyan-100/90 whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto select-text">
                     {displayedPrompt || '(No active nodes wired to this target)'}
                   </pre>
 
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-emerald-500/20">
-                      <div className="text-[10px] font-mono uppercase text-emerald-400 font-semibold mb-1 flex items-center gap-1">
-                        <Eye className="w-3 h-3" /> Included Nodes ({displayedIncluded.length})
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div className="p-3 rounded-xl loom-recessed border-emerald-400/20">
+                      <div className="text-[10px] font-mono uppercase text-emerald-400 font-semibold mb-1.5 flex items-center gap-1.5">
+                        <Eye className="w-3 h-3" /> Included ({displayedIncluded.length})
                       </div>
                       <ul className="text-xs font-mono space-y-1 text-slate-300">
                         {displayedIncluded.map((n) => (
-                          <li key={n.id} className="flex justify-between text-[11px]">
-                            <span>{n.title}</span>
-                            <span className="text-slate-500">{n.token_count}t</span>
+                          <li key={n.id} className="flex justify-between text-[11px] gap-2">
+                            <span className="truncate">{n.title}</span>
+                            <span className="text-slate-500 tabular-nums shrink-0">
+                              {n.token_count}t
+                            </span>
                           </li>
                         ))}
                       </ul>
                     </div>
 
-                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-rose-500/20">
-                      <div className="text-[10px] font-mono uppercase text-rose-400 font-semibold mb-1 flex items-center gap-1">
-                        <VolumeX className="w-3 h-3" /> Muted Nodes ({displayedMuted.length})
+                    <div className="p-3 rounded-xl loom-recessed border-rose-400/20">
+                      <div className="text-[10px] font-mono uppercase text-rose-400 font-semibold mb-1.5 flex items-center gap-1.5">
+                        <VolumeX className="w-3 h-3" /> Muted ({displayedMuted.length})
                       </div>
                       {displayedMuted.length > 0 ? (
                         <ul className="text-xs font-mono space-y-1 text-slate-400">
                           {displayedMuted.map((n) => (
-                            <li key={n.id} className="flex justify-between text-[11px]">
-                              <span>{n.title}</span>
-                              <span className="text-rose-500/70">Muted</span>
+                            <li key={n.id} className="flex justify-between text-[11px] gap-2">
+                              <span className="truncate">{n.title}</span>
+                              <span className="text-rose-400/75 shrink-0">Muted</span>
                             </li>
                           ))}
                         </ul>
                       ) : (
                         <span className="text-[11px] text-slate-500 font-mono italic">
-                          No nodes currently muted.
+                          No nodes muted.
                         </span>
                       )}
                     </div>
@@ -375,14 +373,13 @@ export const InspectorDrawer: React.FC = () => {
                 </>
               ) : (
                 <div className="text-center py-6 text-xs font-mono text-slate-500">
-                  Click <span className="text-cyan-400 font-semibold">"Compile DAG"</span> in the top
-                  bar to inspect assembled linear prompt and token allocation.
+                  Click <span className="text-cyan-300 font-semibold">Compile DAG</span> in the top
+                  bar to inspect the assembled linear prompt and token allocation.
                 </div>
               )
             ) : lastAttributionResult ? (
               <div className="space-y-3">
-                {/* Runner Telemetry Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-lg bg-slate-900/70 border border-white/5 font-mono text-[11px]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl loom-recessed font-mono text-[11px]">
                   <div>
                     <span className="text-[9px] uppercase text-slate-500 block">Model</span>
                     <span className="text-purple-300 font-semibold truncate block">
@@ -390,20 +387,22 @@ export const InspectorDrawer: React.FC = () => {
                     </span>
                   </div>
                   <div>
-                    <span className="text-[9px] uppercase text-slate-500 block">Inference Mode</span>
+                    <span className="text-[9px] uppercase text-slate-500 block">Mode</span>
                     <span
-                      className={`font-semibold ${
-                        lastAttributionResult.inference_mode === 'ollama'
+                      className={`font-semibold capitalize ${
+                        lastAttributionResult.inference_mode !== 'fallback'
                           ? 'text-emerald-300'
                           : 'text-amber-300'
                       }`}
                     >
-                      {lastAttributionResult.inference_mode === 'ollama' ? 'Ollama Live' : 'Fallback'}
+                      {lastAttributionResult.inference_mode !== 'fallback'
+                        ? `${lastAttributionResult.inference_mode} Live`
+                        : 'Fallback'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[9px] uppercase text-slate-500 block">TTFT</span>
-                    <span className="text-slate-200 font-semibold">
+                    <span className="text-slate-200 font-semibold tabular-nums">
                       {lastAttributionResult.metrics.ttft_ms !== undefined &&
                       lastAttributionResult.metrics.ttft_ms !== null
                         ? `${Math.round(lastAttributionResult.metrics.ttft_ms)}ms`
@@ -412,7 +411,7 @@ export const InspectorDrawer: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-[9px] uppercase text-slate-500 block">Speed</span>
-                    <span className="text-slate-200 font-semibold">
+                    <span className="text-slate-200 font-semibold tabular-nums">
                       {lastAttributionResult.metrics.tokens_per_sec !== undefined &&
                       lastAttributionResult.metrics.tokens_per_sec !== null
                         ? `${lastAttributionResult.metrics.tokens_per_sec.toFixed(1)} t/s`
@@ -422,43 +421,32 @@ export const InspectorDrawer: React.FC = () => {
                 </div>
 
                 {lastAttributionResult.fallback_reason && (
-                  <div className="px-2.5 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] font-mono text-amber-300 flex items-center gap-1.5">
+                  <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] font-mono text-amber-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>Fallback reason: {lastAttributionResult.fallback_reason}</span>
                   </div>
                 )}
 
-                {/* Color Legend */}
                 <div className="flex items-center justify-between flex-wrap gap-2 text-[10px] font-mono text-slate-400">
-                  <span className="uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                  <span className="uppercase tracking-[0.12em] text-slate-500 flex items-center gap-1">
                     <Sparkles className="w-3 h-3 text-purple-400" /> Leave-One-Out Attribution
                   </span>
                   <div className="flex items-center gap-3">
                     <span className="inline-flex items-center gap-1">
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: '#38BDF8' }}
-                      />
+                      <span className="w-2 h-2 rounded-full bg-sky-400" />
                       Low &lt;40%
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: '#FFB800' }}
-                      />
+                      <span className="w-2 h-2 rounded-full bg-amber-400" />
                       Med 40–75%
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: '#FF3366' }}
-                      />
+                      <span className="w-2 h-2 rounded-full bg-rose-400" />
                       High &gt;75%
                     </span>
                   </div>
                 </div>
 
-                {/* Ranked Attribution Bars & Per-Node Token Heatmaps */}
                 {attributionEntries.length > 0 ? (
                   <div className="space-y-2.5">
                     {attributionEntries.map((detail) => {
@@ -468,37 +456,37 @@ export const InspectorDrawer: React.FC = () => {
                       return (
                         <div
                           key={detail.node_id}
-                          className={`p-2.5 rounded-lg border space-y-2 ${
+                          className={`p-3 rounded-xl border space-y-2 ${
                             detail.muted
-                              ? 'bg-slate-900/40 border-white/5 opacity-70'
-                              : 'bg-slate-900/75 border-white/10'
+                              ? 'bg-white/[0.02] border-white/[0.05] opacity-65'
+                              : 'loom-recessed'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="text-slate-200 font-semibold truncate">
+                              <span className="text-slate-100 font-semibold truncate">
                                 {detail.title}
                               </span>
-                              <span className="text-[9px] uppercase px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">
+                              <span className="text-[9px] uppercase px-1.5 py-0.5 rounded-full bg-white/[0.05] text-slate-400">
                                 {detail.node_type}
                               </span>
                               {detail.muted && (
-                                <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                                <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/25">
                                   <VolumeX className="w-2.5 h-2.5" />
-                                  Excluded (Muted)
+                                  Muted
                                 </span>
                               )}
                             </div>
 
                             <span
-                              className="font-bold shrink-0"
+                              className="font-bold tabular-nums shrink-0"
                               style={{ color: detail.muted ? '#64748B' : tier.color }}
                             >
                               {pct}%
                             </span>
                           </div>
 
-                          <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                          <div className="h-1.5 w-full bg-white/[0.06] rounded-full overflow-hidden">
                             <div
                               className="h-full rounded-full transition-all duration-300"
                               style={{
@@ -523,13 +511,13 @@ export const InspectorDrawer: React.FC = () => {
               </div>
             ) : (
               <div className="text-center py-6 text-xs font-mono text-slate-500">
-                Click <span className="text-purple-300 font-semibold">"Run Attribution"</span> on an
+                Click <span className="text-purple-300 font-semibold">Run Attribution</span> on an
                 LLM Runner node to inspect leave-one-out scores and token-level attention heatmaps.
               </div>
             )}
           </div>
         )}
-      </SpotlightCard>
+      </div>
     </div>
   );
 };

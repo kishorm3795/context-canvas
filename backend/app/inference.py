@@ -256,6 +256,254 @@ def get_mock_token_delay_ms() -> int:
     return max(0, int(os.getenv("LOOM_MOCK_TOKEN_DELAY_MS", str(LOOM_MOCK_TOKEN_DELAY_MS))))
 
 
+GROQ_CLOUD_MODELS = frozenset(
+    {
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "mixtral-8x7b-32768",
+        "gemma2-9b-it",
+    }
+)
+
+
+def get_gemini_api_key() -> str:
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def get_groq_api_key() -> str:
+    return os.getenv("GROQ_API_KEY", "").strip()
+
+
+def get_default_gemini_model() -> str:
+    return os.getenv("GEMINI_DEFAULT_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+
+
+def get_default_groq_model() -> str:
+    return os.getenv("GROQ_DEFAULT_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
+
+
+def get_cloud_backends_status() -> List[InferenceBackendInfo]:
+    gemini_ready = bool(get_gemini_api_key())
+    groq_ready = bool(get_groq_api_key())
+    return [
+        InferenceBackendInfo(
+            id="gemini",
+            name="Google Gemini API (Cloud)",
+            available=gemini_ready,
+            supports_logprobs=False,
+            supports_attention_weights=False,
+            supports_kv_cache_fork=False,
+            details=(
+                f"Ready with default model {get_default_gemini_model()}"
+                if gemini_ready
+                else "Set GEMINI_API_KEY to enable live hosted Gemini responses."
+            ),
+        ),
+        InferenceBackendInfo(
+            id="groq",
+            name="Groq Cloud API (OpenAI-Compatible)",
+            available=groq_ready,
+            supports_logprobs=True,
+            supports_attention_weights=False,
+            supports_kv_cache_fork=False,
+            details=(
+                f"Ready with default model {get_default_groq_model()}"
+                if groq_ready
+                else "Set GROQ_API_KEY to enable live hosted Groq responses."
+            ),
+        ),
+    ]
+
+
+def _resolve_cloud_provider(
+    model: str,
+    explicit_only: bool = False,
+) -> Optional[Tuple[InferenceMode, str]]:
+    """
+    Resolve whether to route to Google Gemini or Groq Cloud API.
+    - When `explicit_only=True`, only routes if the requested model explicitly targets Gemini or Groq.
+    - When `explicit_only=False`, routes to any configured cloud provider as a live fallback when Ollama is offline.
+    """
+    normalized = (model or "").strip()
+    lower = normalized.lower()
+    gemini_key = get_gemini_api_key()
+    groq_key = get_groq_api_key()
+
+    if lower.startswith("gemini"):
+        if gemini_key:
+            return ("gemini", normalized)
+        return None
+
+    if lower.startswith("groq:") or lower in GROQ_CLOUD_MODELS:
+        if groq_key:
+            clean = normalized.split(":", 1)[1] if lower.startswith("groq:") else normalized
+            return ("groq", clean)
+        return None
+
+    if explicit_only:
+        return None
+
+    if gemini_key:
+        return ("gemini", get_default_gemini_model())
+    if groq_key:
+        return ("groq", get_default_groq_model())
+    return None
+
+
+async def _generate_cloud_completion(
+    provider: InferenceMode,
+    cloud_model: str,
+    prompt: str,
+    temperature: float,
+    top_p: float,
+    num_predict: Optional[int] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Non-streaming completion via Gemini or Groq REST API. Returns (text, error_reason)."""
+    timeout = httpx.Timeout(connect=5.0, read=get_ollama_read_timeout(), write=10.0, pool=5.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            if provider == "gemini":
+                api_key = get_gemini_api_key()
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{cloud_model}:generateContent"
+                gen_config: Dict[str, Any] = {"temperature": temperature, "topP": top_p}
+                if num_predict is not None:
+                    gen_config["maxOutputTokens"] = num_predict
+                payload = {
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": gen_config,
+                }
+                resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
+                if resp.status_code != 200:
+                    return None, f"Gemini HTTP {resp.status_code}: {resp.text.strip()[:160]}"
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                parts = (candidates[0].get("content", {}).get("parts") or []) if candidates else []
+                text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+                return (text, None) if text else (None, "Gemini returned an empty response")
+
+            if provider == "groq":
+                api_key = get_groq_api_key()
+                url = "https://api.groq.com/openai/v1/chat/completions"
+                payload_groq: Dict[str, Any] = {
+                    "model": cloud_model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": temperature,
+                    "top_p": top_p,
+                    "stream": False,
+                }
+                if num_predict is not None:
+                    payload_groq["max_tokens"] = num_predict
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload_groq,
+                )
+                if resp.status_code != 200:
+                    return None, f"Groq HTTP {resp.status_code}: {resp.text.strip()[:160]}"
+                data = resp.json()
+                choices = data.get("choices") or []
+                text = str(choices[0].get("message", {}).get("content", "")).strip() if choices else ""
+                return (text, None) if text else (None, "Groq returned an empty response")
+    except httpx.TimeoutException:
+        return None, f"{provider.title()} API request timeout"
+    except httpx.HTTPError as exc:
+        return None, f"{provider.title()} API transport error: {exc}"
+    except Exception as exc:
+        return None, f"{provider.title()} API error: {exc}"
+    return None, f"Unsupported cloud provider: {provider}"
+
+
+async def _stream_cloud_tokens(
+    provider: InferenceMode,
+    cloud_model: str,
+    prompt: str,
+    temperature: float,
+    top_p: float,
+) -> AsyncIterator[Tuple[str, Optional[str]]]:
+    """
+    Yields `(token_text, error_reason)` tuples from Gemini or Groq SSE stream.
+    If an error occurs, yields `("", error_reason)` and exits cleanly.
+    """
+    timeout = httpx.Timeout(connect=5.0, read=get_ollama_read_timeout(), write=10.0, pool=5.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            if provider == "gemini":
+                api_key = get_gemini_api_key()
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{cloud_model}:streamGenerateContent?alt=sse"
+                payload = {
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": temperature, "topP": top_p},
+                }
+                async with client.stream(
+                    "POST", url, headers={"x-goog-api-key": api_key}, json=payload
+                ) as resp:
+                    if resp.status_code != 200:
+                        raw = (await resp.aread()).decode("utf-8", errors="replace").strip()[:160]
+                        yield "", f"Gemini HTTP {resp.status_code}: {raw}"
+                        return
+                    async for line in resp.aiter_lines():
+                        stripped = line.strip()
+                        if not stripped.startswith("data:"):
+                            continue
+                        raw_json = stripped[5:].strip()
+                        if not raw_json or raw_json == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(raw_json)
+                        except json.JSONDecodeError:
+                            continue
+                        candidates = obj.get("candidates") or []
+                        parts = (candidates[0].get("content", {}).get("parts") or []) if candidates else []
+                        for part in parts:
+                            if isinstance(part, dict) and part.get("text"):
+                                yield str(part["text"]), None
+                return
+
+            if provider == "groq":
+                api_key = get_groq_api_key()
+                url = "https://api.groq.com/openai/v1/chat/completions"
+                payload_groq = {
+                    "model": cloud_model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": temperature,
+                    "top_p": top_p,
+                    "stream": True,
+                }
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload_groq,
+                ) as resp:
+                    if resp.status_code != 200:
+                        raw = (await resp.aread()).decode("utf-8", errors="replace").strip()[:160]
+                        yield "", f"Groq HTTP {resp.status_code}: {raw}"
+                        return
+                    async for line in resp.aiter_lines():
+                        stripped = line.strip()
+                        if not stripped.startswith("data:"):
+                            continue
+                        raw_json = stripped[5:].strip()
+                        if not raw_json or raw_json == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(raw_json)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = obj.get("choices") or []
+                        delta = choices[0].get("delta", {}) if choices else {}
+                        content = delta.get("content")
+                        if content:
+                            yield str(content), None
+                return
+    except httpx.TimeoutException:
+        yield "", f"{provider.title()} API stream timeout"
+    except httpx.HTTPError as exc:
+        yield "", f"{provider.title()} API transport error: {exc}"
+    except Exception as exc:
+        yield "", f"{provider.title()} API error: {exc}"
+
+
 def format_sse_event(event: str, data: Dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
@@ -571,6 +819,33 @@ async def generate_completion(
         )
         return "", "fallback", reason, metrics
 
+    # 1. If the user explicitly selected a Gemini or Groq model and its API key is set, call it directly.
+    explicit_cloud = _resolve_cloud_provider(model, explicit_only=True)
+    if explicit_cloud is not None:
+        cloud_provider, cloud_model = explicit_cloud
+        cloud_text, cloud_err = await _generate_cloud_completion(
+            provider=cloud_provider,
+            cloud_model=cloud_model,
+            prompt=prompt,
+            temperature=temperature,
+            top_p=top_p,
+            num_predict=num_predict,
+        )
+        if cloud_text:
+            toks = _tokenize_for_streaming(cloud_text)
+            metrics = _compute_metrics(
+                start_ts=start_ts,
+                first_token_ts=time.perf_counter(),
+                emitted_tokens=toks,
+                output=cloud_text,
+                inference_mode=cloud_provider,
+                fallback_reason=None,
+            )
+            return cloud_text, cloud_provider, None, metrics
+        fallback_reason: Optional[str] = cloud_err
+    else:
+        fallback_reason = None
+
     options: Dict[str, Any] = {"temperature": temperature, "top_p": top_p}
     if num_predict is not None:
         options["num_predict"] = num_predict
@@ -581,8 +856,6 @@ async def generate_completion(
         "stream": False,
         "options": options,
     }
-
-    fallback_reason: Optional[str] = None
     try:
         response = await ollama_client.post("/api/generate", json=payload)
         if response.status_code != 200:
@@ -659,6 +932,33 @@ async def generate_completion(
         fallback_reason = f"Ollama transport error: {exc}"
     except Exception as exc:
         fallback_reason = f"Ollama error: {exc}"
+
+    # 2. If Ollama was unreachable/failed and a hosted cloud key is configured, try Gemini/Groq before heuristic fallback.
+    if explicit_cloud is None:
+        fallback_cloud = _resolve_cloud_provider(model, explicit_only=False)
+        if fallback_cloud is not None:
+            cloud_provider, cloud_model = fallback_cloud
+            cloud_text, cloud_err = await _generate_cloud_completion(
+                provider=cloud_provider,
+                cloud_model=cloud_model,
+                prompt=prompt,
+                temperature=temperature,
+                top_p=top_p,
+                num_predict=num_predict,
+            )
+            if cloud_text:
+                toks = _tokenize_for_streaming(cloud_text)
+                metrics = _compute_metrics(
+                    start_ts=start_ts,
+                    first_token_ts=time.perf_counter(),
+                    emitted_tokens=toks,
+                    output=cloud_text,
+                    inference_mode=cloud_provider,
+                    fallback_reason=None,
+                )
+                return cloud_text, cloud_provider, None, metrics
+            if cloud_err:
+                fallback_reason = cloud_err
 
     heuristic_text = generate_heuristic_response(
         assembled_prompt=prompt,
@@ -822,6 +1122,82 @@ async def stream_inference_events(
         )
         return
 
+    async def _run_cloud_stream(
+        provider: InferenceMode,
+        cloud_model: str,
+    ) -> AsyncIterator[Tuple[Optional[str], Optional[str]]]:
+        async for tok, err in _stream_cloud_tokens(
+            provider=provider,
+            cloud_model=cloud_model,
+            prompt=assembled_prompt,
+            temperature=temperature,
+            top_p=top_p,
+        ):
+            yield tok, err
+
+    start_emitted = False
+    stream_completed_cleanly = False
+    fallback_reason: Optional[str] = None
+
+    # 1. Explicit cloud model (e.g. gemini-2.5-flash, llama-3.3-70b-versatile) with configured API key
+    explicit_cloud = _resolve_cloud_provider(model, explicit_only=True)
+    if explicit_cloud is not None:
+        cloud_provider, cloud_model = explicit_cloud
+        cloud_err: Optional[str] = None
+        async for tok, err in _run_cloud_stream(cloud_provider, cloud_model):
+            if err:
+                cloud_err = err
+                break
+            if tok:
+                if not start_emitted:
+                    start_emitted = True
+                    yield format_sse_event(
+                        "start",
+                        {
+                            "target_id": target_id,
+                            "model": cloud_model,
+                            "inference_mode": cloud_provider,
+                            "fallback_reason": None,
+                            "total_context_tokens": total_context_tokens,
+                            "assembled_prompt": assembled_prompt,
+                            **_base_kv_meta(),
+                        },
+                    )
+                if first_token_ts is None:
+                    first_token_ts = time.perf_counter()
+                elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+                emitted_tokens.append(tok)
+                lp_info = _synthesize_token_logprob(tok, grounded_words, token_index, top_k=top_logprobs)
+                yield format_sse_event("token", _build_token_event(tok, elapsed_ms, cloud_provider, lp_info))
+                token_index += 1
+        if emitted_tokens and cloud_err is None:
+            full_output = "".join(emitted_tokens)
+            metrics = _compute_metrics(
+                start_ts=start_ts,
+                first_token_ts=first_token_ts,
+                emitted_tokens=emitted_tokens,
+                output=full_output,
+                inference_mode=cloud_provider,
+                fallback_reason=None,
+            )
+            yield format_sse_event(
+                "done",
+                {
+                    "target_id": target_id,
+                    "model": cloud_model,
+                    "inference_mode": cloud_provider,
+                    "fallback_reason": None,
+                    "output": full_output,
+                    "total_context_tokens": total_context_tokens,
+                    "metrics": metrics.model_dump(),
+                    "hallucination_count": hallucination_count,
+                    "token_logprobs": emitted_logprobs if logprobs else [],
+                    **_base_kv_meta(),
+                },
+            )
+            return
+        fallback_reason = cloud_err or f"{cloud_provider.title()} returned an empty response"
+
     payload: Dict[str, Any] = {
         "model": model,
         "prompt": assembled_prompt,
@@ -831,10 +1207,6 @@ async def stream_inference_events(
     if logprobs:
         payload["logprobs"] = True
         payload["top_logprobs"] = top_logprobs
-
-    start_emitted = False
-    stream_completed_cleanly = False
-    fallback_reason: Optional[str] = None
 
     try:
         async with ollama_client.stream("POST", "/api/generate", json=payload) as response:
@@ -972,6 +1344,67 @@ async def stream_inference_events(
             },
         )
         return
+
+    # 2. If Ollama was unreachable and no tokens were emitted yet, try any configured cloud LLM before heuristic fallback
+    if not start_emitted and explicit_cloud is None:
+        fallback_cloud = _resolve_cloud_provider(model, explicit_only=False)
+        if fallback_cloud is not None:
+            cloud_provider, cloud_model = fallback_cloud
+            cloud_err = None
+            async for tok, err in _run_cloud_stream(cloud_provider, cloud_model):
+                if err:
+                    cloud_err = err
+                    break
+                if tok:
+                    if not start_emitted:
+                        start_emitted = True
+                        yield format_sse_event(
+                            "start",
+                            {
+                                "target_id": target_id,
+                                "model": cloud_model,
+                                "inference_mode": cloud_provider,
+                                "fallback_reason": None,
+                                "total_context_tokens": total_context_tokens,
+                                "assembled_prompt": assembled_prompt,
+                                **_base_kv_meta(),
+                            },
+                        )
+                    if first_token_ts is None:
+                        first_token_ts = time.perf_counter()
+                    elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+                    emitted_tokens.append(tok)
+                    lp_info = _synthesize_token_logprob(tok, grounded_words, token_index, top_k=top_logprobs)
+                    yield format_sse_event("token", _build_token_event(tok, elapsed_ms, cloud_provider, lp_info))
+                    token_index += 1
+            if emitted_tokens and cloud_err is None:
+                full_output = "".join(emitted_tokens)
+                metrics = _compute_metrics(
+                    start_ts=start_ts,
+                    first_token_ts=first_token_ts,
+                    emitted_tokens=emitted_tokens,
+                    output=full_output,
+                    inference_mode=cloud_provider,
+                    fallback_reason=None,
+                )
+                yield format_sse_event(
+                    "done",
+                    {
+                        "target_id": target_id,
+                        "model": cloud_model,
+                        "inference_mode": cloud_provider,
+                        "fallback_reason": None,
+                        "output": full_output,
+                        "total_context_tokens": total_context_tokens,
+                        "metrics": metrics.model_dump(),
+                        "hallucination_count": hallucination_count,
+                        "token_logprobs": emitted_logprobs if logprobs else [],
+                        **_base_kv_meta(),
+                    },
+                )
+                return
+            if cloud_err:
+                fallback_reason = cloud_err
 
     # Full fallback or mid-stream continuation
     reason = fallback_reason or "Ollama fallback activated"

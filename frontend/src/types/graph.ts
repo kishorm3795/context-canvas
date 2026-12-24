@@ -6,7 +6,7 @@ export type NodeTypeString =
   | 'llm_runner'
   | 'diff_fork';
 
-export type InferenceMode = 'ollama' | 'fallback';
+export type InferenceMode = 'ollama' | 'gemini' | 'groq' | 'fallback';
 
 export interface TokenHighlight {
   token: string;

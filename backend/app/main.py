@@ -6,9 +6,30 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 import httpx
+from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+
+def _load_local_dotenv() -> None:
+    """Load key=value pairs from repo-root .env into os.environ without overriding existing vars."""
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, val)
+
+
+_load_local_dotenv()
 
 from app.attribution import compute_leave_one_out_attribution
 from app.diff_engine import compute_snapshot_diff, compute_text_diff
@@ -24,6 +45,7 @@ from app.eval_engine import (
 )
 from app.graph_compiler import DAGCompiler, estimate_token_count
 from app.inference import (
+    get_cloud_backends_status,
     get_llama_cpp_status,
     get_ollama_base_url,
     get_ollama_connect_timeout,
@@ -982,6 +1004,7 @@ async def list_inference_backends() -> InferenceBackendsResponse:
                 supports_kv_cache_fork=False,
                 details=f"Configured endpoint: {get_ollama_base_url()} (automatic deterministic fallback when offline).",
             ),
+            *get_cloud_backends_status(),
             get_llama_cpp_status(),
             InferenceBackendInfo(
                 id="fallback",
@@ -1065,3 +1088,22 @@ async def clear_radix_cache(
 ) -> RadixTreeResponse:
     radix_cache.clear()
     return radix_cache.get_tree()
+
+
+# ---------------------------------------------------------------------------
+# Production Single-Container Static Frontend Serving (when frontend/dist exists)
+# ---------------------------------------------------------------------------
+_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if (_FRONTEND_DIST / "index.html").is_file():
+    _ASSETS_DIR = _FRONTEND_DIST / "assets"
+    if _ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        if full_path.startswith("api/") or full_path == "api":
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (_FRONTEND_DIST / full_path).resolve()
+        if candidate.is_file() and _FRONTEND_DIST in candidate.parents:
+            return FileResponse(str(candidate))
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))
