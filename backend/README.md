@@ -1,8 +1,14 @@
 # Loom Backend Services
 FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite snapshot ledger, live Ollama streaming with automatic fallback, and leave-one-out attribution service.
 
-## Endpoints (Phase 5)
-- `GET /api/health` — Service readiness (`version: "0.5.0"`) and active feature list (`dag_compiler`, `diff_fork`, `sqlite_ledger`, `ollama_streaming`, `leave_one_out_attribution`, `attention_heatmaps`, `time_travel_scrubber`, `branch_lineage`, `eval_suite`, `regression_matrix`)
+## Endpoints (Phase 6)
+- `GET /api/health` — Service readiness (`version: "0.6.0"`) and active feature list (including `radix_kv_cache`, `token_logprobs`, `hallucination_pruning`, `spatial_3d_view`, `temporal_undo_redo`)
+- `GET /api/inference/backends` — Runtime discovery for Ollama REST API, optional `llama-cpp-python` (`LLAMA_GGUF_PATH`), and deterministic fallback
+- `GET /api/radix/tree` — Inspect RadixAttention-inspired prefix-tree KV-cache nodes and hit-rate telemetry
+- `POST /api/radix/insert` — Insert/match a prompt prefix in the radix tree (splitting diverging edges automatically)
+- `POST /api/radix/fork` — Fork a named branch off an existing cached KV prefix node
+- `DELETE /api/radix/nodes/{node_id}` — Prune a KV-cache subtree (root protected)
+- `POST /api/radix/clear` — Reset the in-memory Radix KV-cache tree
 - `GET /api/models` — Available local model options
 - `GET /api/sample-graph` — Canonical Loom seed snapshot (`snap_004`)
 - `POST /api/compile` — Topological DAG compiler with per-branch `branch_compilations` and optional `target_id`
