@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -21,9 +21,14 @@ import { GlowingEdge } from './components/canvas/GlowingEdge';
 import { HeaderBar } from './components/hud/HeaderBar';
 import { TimeTravelBar } from './components/hud/TimeTravelBar';
 import { CanvasToolbar } from './components/hud/CanvasToolbar';
-import { LedgerDrawer } from './components/hud/LedgerDrawer';
-import { EvalDrawer } from './components/hud/EvalDrawer';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
+
+const LedgerDrawer = lazy(() =>
+  import('./components/hud/LedgerDrawer').then((m) => ({ default: m.LedgerDrawer }))
+);
+const EvalDrawer = lazy(() =>
+  import('./components/hud/EvalDrawer').then((m) => ({ default: m.EvalDrawer }))
+);
 
 export const App: React.FC = () => {
   const nodes = useGraphStore((s) => s.nodes);
@@ -37,6 +42,18 @@ export const App: React.FC = () => {
   const fetchEvalSuites = useGraphStore((s) => s.fetchEvalSuites);
   const fetchEvalRuns = useGraphStore((s) => s.fetchEvalRuns);
   const isTimeTraveling = useGraphStore((s) => s.isTimeTraveling);
+  const isLedgerOpen = useGraphStore((s) => s.isLedgerOpen);
+  const isEvalOpen = useGraphStore((s) => s.isEvalOpen);
+  const [hasOpenedLedger, setHasOpenedLedger] = useState(false);
+  const [hasOpenedEval, setHasOpenedEval] = useState(false);
+
+  useEffect(() => {
+    if (isLedgerOpen) setHasOpenedLedger(true);
+  }, [isLedgerOpen]);
+
+  useEffect(() => {
+    if (isEvalOpen) setHasOpenedEval(true);
+  }, [isEvalOpen]);
 
   useEffect(() => {
     void fetchSnapshots();
@@ -118,8 +135,10 @@ export const App: React.FC = () => {
 
         <TimeTravelBar />
         <CanvasToolbar />
-        <LedgerDrawer />
-        <EvalDrawer />
+        <Suspense fallback={null}>
+          {(hasOpenedLedger || isLedgerOpen) && <LedgerDrawer />}
+          {(hasOpenedEval || isEvalOpen) && <EvalDrawer />}
+        </Suspense>
         <InspectorDrawer />
       </main>
     </div>
