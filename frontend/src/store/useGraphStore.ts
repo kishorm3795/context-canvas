@@ -255,7 +255,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_sys_1',
     type: 'system',
-    position: { x: 60, y: 80 },
+    position: { x: 60, y: 40 },
     data: {
       title: 'Compliance Persona',
       content:
@@ -267,7 +267,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_ctx_1',
     type: 'context_chunk',
-    position: { x: 60, y: 280 },
+    position: { x: 60, y: 245 },
     data: {
       title: 'RBI Circular §4.2',
       content:
@@ -285,7 +285,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_prompt_1',
     type: 'prompt_query',
-    position: { x: 60, y: 520 },
+    position: { x: 60, y: 585 },
     data: {
       title: 'Incident Reporting Query',
       content:
@@ -296,7 +296,7 @@ const INITIAL_NODES: Node[] = [
   {
     id: 'node_llm_1',
     type: 'llm_runner',
-    position: { x: 560, y: 260 },
+    position: { x: 560, y: 255 },
     data: {
       title: 'Runner A (Primary)',
       model: 'llama3.2:1b',

@@ -47,12 +47,12 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   return (
     <div
-      className={`glass-panel w-[340px] rounded-xl transition-all duration-200 overflow-hidden ${
+      className={`glass-panel w-[372px] rounded-xl transition-all duration-200 overflow-hidden ${
         isMuted
           ? 'opacity-40 grayscale border-slate-700/50'
           : selected
           ? 'ring-2 ring-amber-400 shadow-amber-500/20 shadow-xl'
-          : 'hover:border-amber-500/40'
+          : 'hover:border-amber-400/45'
       }`}
     >
       <div className="glass-panel-header px-3.5 py-2.5 flex items-center justify-between gap-2 border-b border-white/5">
@@ -74,14 +74,14 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 color: tier.color,
               }}
               title={`Attribution Score: ${(attributionScore * 100).toFixed(1)}% (${tier.label})`}
-              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border"
+              className="flex items-center gap-0.5 text-[10px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded border"
             >
               <Sparkles className="w-2.5 h-2.5" />
               {(attributionScore * 100).toFixed(0)}%
             </span>
           )}
 
-          <span className="flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+          <span className="flex items-center gap-0.5 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-white/5">
             <Hash className="w-2.5 h-2.5" />
             {tokenCount}t
           </span>
@@ -177,7 +177,7 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               onChange={(e) => updateNodeData(id, { weight: parseFloat(e.target.value) })}
               className="nodrag w-20 h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-400 disabled:opacity-50"
             />
-            <span className="w-8 text-right text-slate-300 font-medium">{weight.toFixed(2)}</span>
+            <span className="w-8 text-right text-slate-200 font-medium tabular-nums">{weight.toFixed(2)}</span>
           </div>
         </div>
 
