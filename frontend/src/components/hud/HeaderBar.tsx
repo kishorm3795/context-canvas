@@ -171,6 +171,7 @@ export const HeaderBar: React.FC = () => {
       {/* Actions */}
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={() => void handleQuickSave()}
           title={
             isTimeTraveling
@@ -188,7 +189,9 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => setTimelineOpen(!isTimelineOpen)}
+          aria-pressed={isTimelineOpen}
           title="Toggle Time-Travel Scrubber"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
             isTimeTraveling
@@ -208,7 +211,9 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => setEvalOpen(!isEvalOpen)}
+          aria-pressed={isEvalOpen}
           title="Toggle Automated Eval & Regression Suite"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
             isEvalOpen
@@ -232,7 +237,9 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => setLedgerOpen(!isLedgerOpen)}
+          aria-pressed={isLedgerOpen}
           title="Toggle SQLite Snapshot Ledger"
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
             isLedgerOpen
@@ -250,7 +257,9 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={resetGraph}
+          aria-label="Reset to Blueprint Seed Graph"
           title="Reset to Blueprint Seed Graph"
           className="p-1.5 rounded-lg bg-slate-900 border border-white/10 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
         >
@@ -258,11 +267,12 @@ export const HeaderBar: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => void compileGraph()}
           disabled={isCompiling}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 text-xs font-mono font-semibold transition-all shadow-md shadow-cyan-950/40 disabled:opacity-50"
         >
-          <Play className={`w-3.5 h-3.5 ${isCompiling ? 'animate-spin' : ''}`} />
+          <Play className={`w-3.5 h-3.5 ${isCompiling ? 'motion-safe:animate-spin' : ''}`} />
           <span>{isCompiling ? 'Compiling...' : 'Compile DAG'}</span>
         </button>
       </div>
