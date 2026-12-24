@@ -67,9 +67,9 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
           d={edgePath}
           fill="none"
           stroke={strokeColor}
-          strokeWidth={strokeWidth * 3}
-          strokeOpacity={0.25}
-          style={{ filter: 'blur(3px)' }}
+          strokeWidth={strokeWidth * 3.8}
+          strokeOpacity={0.2}
+          style={{ filter: 'blur(4px)' }}
         />
       )}
 
@@ -82,29 +82,43 @@ export const GlowingEdge: React.FC<EdgeProps> = ({
         stroke={strokeColor}
         strokeWidth={strokeWidth}
         strokeDasharray={strokeDasharray}
-        strokeOpacity={isSubdued ? 0.65 : 1}
+        strokeOpacity={isSubdued ? 0.6 : 0.92}
         style={{
           ...style,
           filter: filterGlow,
         }}
       />
 
+      {/* Animated energy signal pulse overlay */}
+      {!isSubdued && (
+        <path
+          d={edgePath}
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth={Math.max(1, strokeWidth * 0.55)}
+          strokeOpacity={attributionScore !== null && attributionScore > 0.7 ? 0.6 : 0.35}
+          strokeLinecap="round"
+          className="loom-edge-flow pointer-events-none"
+        />
+      )}
+
       {/* Attribution score badge overlay */}
       {attributionScore !== null && (
         <foreignObject
-          width={44}
-          height={20}
-          x={(sourceX + targetX) / 2 - 22}
-          y={(sourceY + targetY) / 2 - 10}
+          width={48}
+          height={22}
+          x={(sourceX + targetX) / 2 - 24}
+          y={(sourceY + targetY) / 2 - 11}
           className="overflow-visible pointer-events-none"
         >
           <div className="flex items-center justify-center">
             <span
-              className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border shadow-sm backdrop-blur-md"
+              className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold tabular-nums border shadow-lg backdrop-blur-md"
               style={{
-                backgroundColor: 'rgba(8, 9, 13, 0.85)',
+                backgroundColor: 'rgba(9, 12, 20, 0.90)',
                 borderColor: isSubdued ? '#475569' : strokeColor,
                 color: isSubdued ? '#94A3B8' : strokeColor,
+                boxShadow: isSubdued ? 'none' : `0 0 12px -2px ${strokeColor}66`,
               }}
             >
               {(attributionScore * 100).toFixed(0)}%

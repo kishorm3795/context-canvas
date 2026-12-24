@@ -1,4 +1,6 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
 import {
   ReactFlow,
   Background,
@@ -9,6 +11,8 @@ import {
   type EdgeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+
+gsap.registerPlugin(useGSAP);
 
 import { useGraphStore } from './store/useGraphStore';
 import { SystemNode } from './components/canvas/SystemNode';
@@ -32,6 +36,7 @@ const EvalDrawer = lazy(() =>
 );
 
 export const App: React.FC = () => {
+  const rootRef = useRef<HTMLDivElement>(null);
   const nodes = useGraphStore((s) => s.nodes);
   const edges = useGraphStore((s) => s.edges);
   const onNodesChange = useGraphStore((s) => s.onNodesChange);
@@ -82,11 +87,56 @@ export const App: React.FC = () => {
     []
   );
 
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        // Keep rest state immediately legible (no blank flash on slow frames)
+        const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+        tl.from('.gsap-header', {
+          y: -10,
+          opacity: 0.85,
+          duration: 0.35,
+          clearProps: 'transform,opacity',
+        })
+          .from(
+            '.gsap-toolbar',
+            {
+              x: -12,
+              opacity: 0.85,
+              duration: 0.35,
+              clearProps: 'transform,opacity',
+            },
+            0.05
+          )
+          .from(
+            '.gsap-inspector',
+            {
+              y: 12,
+              opacity: 0.85,
+              duration: 0.35,
+              clearProps: 'transform,opacity',
+            },
+            0.08
+          );
+      });
+      return () => mm.revert();
+    },
+    { scope: rootRef }
+  );
+
   return (
-    <div className="w-screen h-screen flex flex-col bg-canvas-void overflow-hidden select-none">
+    <div
+      ref={rootRef}
+      className="w-screen h-screen flex flex-col loom-canvas-backdrop overflow-hidden select-none relative"
+    >
+      {/* Subtle architectural noise & vignette layers (creative-ui-aesthetics / craft.md) */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-grain-overlay" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-vignette" />
+
       <HeaderBar />
 
-      <main className="flex-1 relative w-full h-full">
+      <main className="flex-1 relative w-full h-full z-10">
         <ErrorBoundary scope="Canvas">
           <ReactFlow
             nodes={nodes}
@@ -106,25 +156,25 @@ export const App: React.FC = () => {
             proOptions={{ hideAttribution: true }}
           >
             <Background
-              color="#222738"
-              gap={24}
-              size={1.2}
+              color="rgba(148, 163, 184, 0.14)"
+              gap={26}
+              size={1.25}
               variant={BackgroundVariant.Dots}
             />
             <Controls position="top-left" showInteractive={false} />
             <MiniMap
               position="bottom-right"
               nodeColor={(node) => {
-                if (node.type === 'system') return '#10B981';
-                if (node.type === 'context_chunk') return '#F59E0B';
+                if (node.type === 'system') return '#00FF9D';
+                if (node.type === 'context_chunk') return '#FFB800';
                 if (node.type === 'memory_state') return '#38BDF8';
                 if (node.type === 'prompt_query') return '#00F0FF';
                 if (node.type === 'llm_runner') return '#A855F7';
                 if (node.type === 'diff_fork') return '#D946EF';
                 return '#64748B';
               }}
-              maskColor="rgba(8, 9, 13, 0.85)"
-              className="!bg-slate-950/80 !border-white/10 !rounded-lg overflow-hidden !m-4"
+              maskColor="rgba(6, 8, 13, 0.80)"
+              className="!m-4 overflow-hidden"
             />
           </ReactFlow>
         </ErrorBoundary>

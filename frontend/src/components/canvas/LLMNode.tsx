@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import type { InferenceMode, LLMMetrics } from '../../types/graph';
+import BorderGlow from '../ui/BorderGlow/BorderGlow';
 
 const MODEL_OPTIONS = ['llama3.2:1b', 'llama3.2:3b', 'mistral:7b', 'qwen2.5:1.5b'];
 
@@ -45,10 +46,22 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   return (
     <div
-      className={`glass-panel w-96 rounded-xl transition-all duration-200 overflow-hidden ${
-        selected ? 'ring-2 ring-purple-400 shadow-purple-500/20 shadow-xl' : 'hover:border-purple-500/40'
+      className={`relative w-96 rounded-xl transition-all duration-200 ${
+        selected ? 'ring-2 ring-purple-400 shadow-purple-500/25 shadow-2xl' : ''
       }`}
     >
+      <BorderGlow
+        edgeSensitivity={22}
+        glowColor="272 88 68"
+        backgroundColor="rgba(14, 18, 29, 0.90)"
+        borderRadius={12}
+        glowRadius={24}
+        glowIntensity={0.6}
+        coneSpread={28}
+        colors={['#A855F7', '#00F0FF', '#38BDF8']}
+        fillOpacity={0.22}
+        className="w-full overflow-hidden backdrop-blur-xl shadow-[0_14px_42px_-8px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)]"
+      >
       <div className="glass-panel-header px-3.5 py-2.5 flex items-center justify-between border-b border-purple-500/20 bg-purple-950/20">
         <div className="flex items-center gap-2 min-w-0">
           <div className="p-1 rounded bg-purple-500/20 text-purple-400 shrink-0">
@@ -139,7 +152,7 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             <div className="text-[9px] uppercase tracking-wider text-slate-500 flex items-center justify-center gap-1">
               <Zap className="w-2.5 h-2.5 text-amber-400" /> TTFT
             </div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-slate-100 tabular-nums">
               {metrics.ttft_ms !== undefined && metrics.ttft_ms !== null
                 ? `${Math.round(metrics.ttft_ms)}ms`
                 : '—'}
@@ -149,7 +162,7 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             <div className="text-[9px] uppercase tracking-wider text-slate-500 flex items-center justify-center gap-1">
               <Activity className="w-2.5 h-2.5 text-cyan-400" /> Speed
             </div>
-            <div className="text-xs font-semibold text-slate-200">
+            <div className="text-xs font-semibold text-slate-100 tabular-nums">
               {metrics.tokens_per_sec !== undefined && metrics.tokens_per_sec !== null
                 ? `${metrics.tokens_per_sec.toFixed(1)} t/s`
                 : '—'}
@@ -159,7 +172,7 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             <div className="text-[9px] uppercase tracking-wider text-slate-500 flex items-center justify-center gap-1">
               <Gauge className="w-2.5 h-2.5 text-purple-400" /> Temp
             </div>
-            <div className="text-xs font-semibold text-slate-200">{temperature.toFixed(2)}</div>
+            <div className="text-xs font-semibold text-slate-100 tabular-nums">{temperature.toFixed(2)}</div>
           </div>
         </div>
 
@@ -230,6 +243,7 @@ export const LLMNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           </button>
         </div>
       </div>
+      </BorderGlow>
 
       <Handle
         type="target"
