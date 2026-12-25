@@ -29,6 +29,7 @@ import { TimeTravelBar } from './components/hud/TimeTravelBar';
 import { CanvasToolbar } from './components/hud/CanvasToolbar';
 import { ErrorBoundary } from './components/hud/ErrorBoundary';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
+import { HomepageDemoOverlay, LiveInteractiveTourHud } from './components/hud/HomepageDemoOverlay';
 
 const LedgerDrawer = lazy(() =>
   import('./components/hud/LedgerDrawer').then((m) => ({ default: m.LedgerDrawer }))
@@ -180,6 +181,28 @@ export const App: React.FC = () => {
   }, [theme]);
   const [hasOpenedLedger, setHasOpenedLedger] = useState(false);
   const [hasOpenedEval, setHasOpenedEval] = useState(false);
+  const [isDemoOpen, setIsDemoOpen] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('loom-demo-dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [isLiveTourActive, setIsLiveTourActive] = useState(false);
+
+  const handleCloseDemo = useCallback(() => {
+    setIsDemoOpen(false);
+    try {
+      sessionStorage.setItem('loom-demo-dismissed', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleStartLiveTour = useCallback(() => {
+    handleCloseDemo();
+    setIsLiveTourActive(true);
+  }, [handleCloseDemo]);
 
   useEffect(() => {
     if (isLedgerOpen) setHasOpenedLedger(true);
@@ -286,7 +309,7 @@ export const App: React.FC = () => {
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-grain-overlay" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 loom-vignette" />
 
-      <HeaderBar />
+      <HeaderBar onOpenDemo={() => setIsDemoOpen(true)} />
 
       <main className="flex-1 relative w-full h-full z-10 overflow-hidden">
         {viewMode === '3d' ? (
@@ -338,6 +361,16 @@ export const App: React.FC = () => {
         </ErrorBoundary>
         <InspectorDrawer />
       </main>
+
+      <HomepageDemoOverlay
+        isOpen={isDemoOpen}
+        onClose={handleCloseDemo}
+        onStartLiveTour={handleStartLiveTour}
+      />
+      <LiveInteractiveTourHud
+        active={isLiveTourActive}
+        onEnd={() => setIsLiveTourActive(false)}
+      />
     </div>
   );
 };

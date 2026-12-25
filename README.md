@@ -5,10 +5,9 @@
 **Figma meets an LLM interpretability engine.**  
 A spatial 2D/3D developer workbench for visual context packing, non-destructive prompt muting & branching, leave-one-out token attribution, time-travel history scrubbing, automated eval suites, and Radix KV-cache inspection.
 
-`v0.6.0` · `MIT License` · `React 19 + React Flow + Three.js` · `FastAPI + SQLite` · `Gemini / Groq / Ollama`
+**[🚀 Launch Live Demo (Render)](https://loom-context-canvas.onrender.com/)** · `v0.6.0` · `MIT License` · `React 19 + React Flow + Three.js` · `FastAPI + SQLite` · `Gemini / Groq / Ollama`
 
-<!-- Drag a 10–15s .mp4 or .gif screen recording here in GitHub's README editor to replace the static banner -->
-<img src="docs/social-preview.svg" alt="Loom ContextGraph Spatial Prompt & Context Debugger" width="100%" />
+<img src="docs/loom-demo.gif" alt="Loom ContextGraph 7-Chapter Interactive Walkthrough Demo" width="100%" />
 
 </div>
 

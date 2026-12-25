@@ -17,6 +17,7 @@ import {
   Palette,
   Sun,
   Moon,
+  Film,
 } from 'lucide-react';
 import { useStore } from 'zustand';
 import { useGraphStore } from '../../store/useGraphStore';
@@ -41,7 +42,11 @@ const LoomMark: React.FC = () => (
   </div>
 );
 
-export const HeaderBar: React.FC = () => {
+export interface HeaderBarProps {
+  onOpenDemo?: () => void;
+}
+
+export const HeaderBar: React.FC<HeaderBarProps> = ({ onOpenDemo }) => {
   const totalTokens = useGraphStore((s) => s.totalTokens);
   const maxLimit = useGraphStore((s) => s.maxContextLimit);
   const isCompiling = useGraphStore((s) => s.isCompiling);
@@ -219,6 +224,17 @@ export const HeaderBar: React.FC = () => {
 
         {/* Right: Pipe-Separated Controls & CTA */}
         <div className="flex items-center gap-2 shrink-0">
+          {onOpenDemo && (
+            <button
+              type="button"
+              onClick={onOpenDemo}
+              title="Watch Homepage Demo Walkthrough"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider border-[1.5px] border-black text-black hover:bg-black hover:text-white transition-colors shrink-0"
+            >
+              <Film className="w-3 h-3" />
+              <span className="hidden sm:inline">DEMO</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleTheme}
@@ -467,6 +483,17 @@ export const HeaderBar: React.FC = () => {
 
       {/* Right: Grouped Control Clusters & Primary CTA */}
       <div className="flex items-center gap-2 shrink-0">
+        {onOpenDemo && (
+          <button
+            type="button"
+            onClick={onOpenDemo}
+            title="Watch Homepage Demo Walkthrough"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-400/10 hover:bg-cyan-400/20 text-cyan-200 border border-cyan-400/30 text-[11px] font-mono font-semibold transition-all active:scale-[0.97] shrink-0 whitespace-nowrap"
+          >
+            <Film className="w-3.5 h-3.5 text-cyan-300" />
+            <span className="hidden sm:inline">Demo</span>
+          </button>
+        )}
         {/* Theme Toggle */}
         <button
           type="button"
