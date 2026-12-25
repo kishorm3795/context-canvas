@@ -30,6 +30,7 @@ import { CanvasToolbar } from './components/hud/CanvasToolbar';
 import { ErrorBoundary } from './components/hud/ErrorBoundary';
 import { InspectorDrawer } from './components/hud/InspectorDrawer';
 import { HomepageDemoOverlay, LiveInteractiveTourHud } from './components/hud/HomepageDemoOverlay';
+import { QuickAskBar } from './components/hud/QuickAskBar';
 
 const LedgerDrawer = lazy(() =>
   import('./components/hud/LedgerDrawer').then((m) => ({ default: m.LedgerDrawer }))
@@ -360,6 +361,7 @@ export const App: React.FC = () => {
           </Suspense>
         </ErrorBoundary>
         <InspectorDrawer />
+        {!isDemoOpen && !isLiveTourActive && <QuickAskBar />}
       </main>
 
       <HomepageDemoOverlay
