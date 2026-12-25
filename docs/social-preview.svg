@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#07090F"/>
+      <stop offset="100%" stop-color="#05060A"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="50%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPurple" cx="85%" cy="75%" r="45%">
+      <stop offset="0%" stop-color="#A78BFA" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#A78BFA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowEmerald" cx="12%" cy="80%" r="40%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#94A3B8" fill-opacity="0.18"/>
+    </pattern>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#151A28" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#0D101A" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="edgeHigh" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+    <linearGradient id="edgeCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <linearGradient id="edgeEmerald" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <filter id="blurGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Canvas Backdrop -->
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#glowCyan)"/>
+  <rect width="1280" height="640" fill="url(#glowPurple)"/>
+  <rect width="1280" height="640" fill="url(#glowEmerald)"/>
+  <rect width="1280" height="640" fill="url(#dots)"/>
+
+  <!-- Outer Frame -->
+  <rect x="20" y="20" width="1240" height="600" rx="18" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.5"/>
+
+  <!-- Left Brand Column -->
+  <g transform="translate(72, 108)">
+    <!-- Emblem -->
+    <rect x="0" y="0" width="52" height="52" rx="14" fill="#22D3EE" fill-opacity="0.14" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1.5"/>
+    <circle cx="26" cy="26" r="6" stroke="#22D3EE" stroke-width="2.4"/>
+    <path d="M9 26h8M35 26h8M26 9v8M26 35v8" stroke="#22D3EE" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="26" cy="26" r="16" stroke="#A78BFA" stroke-opacity="0.55" stroke-width="1.5"/>
+
+    <text x="68" y="34" fill="#F8FAFC" font-family="system-ui, -apple-system, sans-serif" font-size="34" font-weight="700" letter-spacing="3">LOOM</text>
+    <rect x="192" y="12" width="58" height="24" rx="12" fill="#22D3EE" fill-opacity="0.12" stroke="#22D3EE" stroke-opacity="0.35"/>
+    <text x="221" y="28" fill="#67E8F9" font-family="ui-monospace, monospace" font-size="12" font-weight="600" text-anchor="middle">v0.6</text>
+
+    <text x="0" y="102" fill="#F1F5F9" font-family="system-ui, -apple-system, sans-serif" font-size="44" font-weight="700">Spatial Prompt &amp;</text>
+    <text x="0" y="154" fill="#F1F5F9" font-family="system-ui, -apple-system, sans-serif" font-size="44" font-weight="700">Context Debugger</text>
+
+    <text x="0" y="202" fill="#94A3B8" font-family="system-ui, -apple-system, sans-serif" font-size="19">Figma meets an LLM interpretability engine.</text>
+    <text x="0" y="230" fill="#94A3B8" font-family="system-ui, -apple-system, sans-serif" font-size="19">Map DAGs, ablate context, scrub history &amp; run evals.</text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(0, 272)" font-family="ui-monospace, monospace" font-size="12" font-weight="600">
+      <rect x="0" y="0" width="142" height="32" rx="8" fill="#10B981" fill-opacity="0.12" stroke="#34D399" stroke-opacity="0.35"/>
+      <text x="71" y="20" fill="#6EE7B7" text-anchor="middle">2D / 3D CANVAS</text>
+
+      <rect x="154" y="0" width="166" height="32" rx="8" fill="#F59E0B" fill-opacity="0.12" stroke="#FBBF24" stroke-opacity="0.35"/>
+      <text x="237" y="20" fill="#FDE68A" text-anchor="middle">TOKEN HEATMAPS</text>
+
+      <rect x="332" y="0" width="150" height="32" rx="8" fill="#8B5CF6" fill-opacity="0.14" stroke="#A78BFA" stroke-opacity="0.4"/>
+      <text x="407" y="20" fill="#DDD6FE" text-anchor="middle">RADIX KV-CACHE</text>
+
+      <rect x="0" y="44" width="164" height="32" rx="8" fill="#06B6D4" fill-opacity="0.12" stroke="#22D3EE" stroke-opacity="0.35"/>
+      <text x="82" y="64" fill="#A5F3FC" text-anchor="middle">TIME-TRAVEL DAG</text>
+
+      <rect x="176" y="44" width="146" height="32" rx="8" fill="#EC4899" fill-opacity="0.12" stroke="#F472B6" stroke-opacity="0.35"/>
+      <text x="249" y="64" fill="#FBCFE8" text-anchor="middle">EVAL &amp; A/B DIFF</text>
+
+      <rect x="334" y="44" width="148" height="32" rx="8" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.22"/>
+      <text x="408" y="64" fill="#E2E8F0" text-anchor="middle">DARK + 50/50 B&amp;W</text>
+    </g>
+
+    <text x="0" y="420" fill="#64748B" font-family="ui-monospace, monospace" font-size="13">React Flow · Three.js · FastAPI · SQLite · Gemini · Groq · Ollama</text>
+  </g>
+
+  <!-- Right Visual DAG Mockup -->
+  <g transform="translate(610, 74)">
+    <!-- Glowing Edges -->
+    <path d="M230 96 C295 96, 305 245, 368 245" stroke="url(#edgeEmerald)" stroke-width="2.5" filter="url(#blurGlow)"/>
+    <path d="M230 245 C295 245, 305 245, 368 245" stroke="url(#edgeHigh)" stroke-width="3.2" filter="url(#blurGlow)"/>
+    <path d="M230 398 C295 398, 305 245, 368 245" stroke="url(#edgeCyan)" stroke-width="2.6" filter="url(#blurGlow)"/>
+
+    <!-- Attribution Badges on Edges -->
+    <rect x="278" y="148" width="44" height="22" rx="11" fill="#080A12" stroke="#34D399" stroke-width="1.2"/>
+    <text x="300" y="163" fill="#34D399" font-family="ui-monospace, monospace" font-size="10" font-weight="700" text-anchor="middle">35%</text>
+
+    <rect x="278" y="234" width="44" height="22" rx="11" fill="#080A12" stroke="#FB7185" stroke-width="1.4"/>
+    <text x="300" y="249" fill="#FB7185" font-family="ui-monospace, monospace" font-size="10" font-weight="700" text-anchor="middle">84%</text>
+
+    <rect x="278" y="320" width="44" height="22" rx="11" fill="#080A12" stroke="#22D3EE" stroke-width="1.2"/>
+    <text x="300" y="335" fill="#22D3EE" font-family="ui-monospace, monospace" font-size="10" font-weight="700" text-anchor="middle">90%</text>
+
+    <!-- Node 1: System -->
+    <g transform="translate(0, 34)">
+      <rect width="230" height="122" rx="14" fill="url(#cardBg)" stroke="#34D399" stroke-opacity="0.45" stroke-width="1.3"/>
+      <rect x="16" y="1" width="198" height="2.5" rx="1" fill="#34D399"/>
+      <text x="16" y="28" fill="#34D399" font-family="ui-monospace, monospace" font-size="9.5" letter-spacing="1.2">SYSTEM PERSONA</text>
+      <text x="16" y="48" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="14" font-weight="600">Compliance Persona</text>
+      <rect x="14" y="62" width="202" height="46" rx="8" fill="#06080E" stroke="#FFFFFF" stroke-opacity="0.08"/>
+      <text x="24" y="81" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">Cite specific circulars</text>
+      <text x="24" y="97" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">concisely &amp; strictly.</text>
+      <circle cx="230" cy="62" r="5" fill="#34D399" stroke="#06070B" stroke-width="2"/>
+    </g>
+
+    <!-- Node 2: Context -->
+    <g transform="translate(0, 184)">
+      <rect width="230" height="124" rx="14" fill="url(#cardBg)" stroke="#FBBF24" stroke-opacity="0.55" stroke-width="1.4"/>
+      <rect x="16" y="1" width="198" height="2.5" rx="1" fill="#FBBF24"/>
+      <text x="16" y="28" fill="#FBBF24" font-family="ui-monospace, monospace" font-size="9.5" letter-spacing="1.2">CONTEXT CHUNK · 84%</text>
+      <text x="16" y="48" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="14" font-weight="600">RBI Circular §4.2</text>
+      <rect x="14" y="62" width="202" height="48" rx="8" fill="#06080E" stroke="#FFFFFF" stroke-opacity="0.08"/>
+      <text x="24" y="81" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10">Report incidents within</text>
+      <rect x="22" y="88" width="76" height="16" rx="4" fill="#F59E0B" fill-opacity="0.28" stroke="#FBBF24" stroke-opacity="0.6"/>
+      <text x="28" y="100" fill="#FEF3C7" font-family="ui-monospace, monospace" font-size="10" font-weight="700">6 hours</text>
+      <circle cx="230" cy="61" r="5" fill="#FBBF24" stroke="#06070B" stroke-width="2"/>
+    </g>
+
+    <!-- Node 3: Prompt -->
+    <g transform="translate(0, 336)">
+      <rect width="230" height="122" rx="14" fill="url(#cardBg)" stroke="#22D3EE" stroke-opacity="0.45" stroke-width="1.3"/>
+      <rect x="16" y="1" width="198" height="2.5" rx="1" fill="#22D3EE"/>
+      <text x="16" y="28" fill="#22D3EE" font-family="ui-monospace, monospace" font-size="9.5" letter-spacing="1.2">USER PROMPT</text>
+      <text x="16" y="48" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="14" font-weight="600">Reporting Timeframe</text>
+      <rect x="14" y="62" width="202" height="46" rx="8" fill="#06080E" stroke="#FFFFFF" stroke-opacity="0.08"/>
+      <text x="24" y="81" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">What is the mandatory</text>
+      <text x="24" y="97" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10">reporting window?</text>
+      <circle cx="230" cy="62" r="5" fill="#22D3EE" stroke="#06070B" stroke-width="2"/>
+    </g>
+
+    <!-- Node 4: LLM Runner -->
+    <g transform="translate(368, 128)">
+      <rect width="248" height="236" rx="16" fill="url(#cardBg)" stroke="#A78BFA" stroke-opacity="0.7" stroke-width="1.6"/>
+      <rect x="16" y="1" width="216" height="2.5" rx="1" fill="url(#edgeCyan)"/>
+      <text x="16" y="28" fill="#C4B5FD" font-family="ui-monospace, monospace" font-size="9.5" letter-spacing="1.2">EXECUTION ENGINE · LIVE</text>
+      <text x="16" y="49" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="15" font-weight="700">Runner A (Primary)</text>
+
+      <!-- Telemetry Row -->
+      <rect x="14" y="64" width="220" height="44" rx="10" fill="#06080E" stroke="#FFFFFF" stroke-opacity="0.08"/>
+      <text x="50" y="81" fill="#64748B" font-family="ui-monospace, monospace" font-size="8.5" text-anchor="middle">TTFT</text>
+      <text x="50" y="98" fill="#F8FAFC" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="middle">115ms</text>
+      <text x="124" y="81" fill="#64748B" font-family="ui-monospace, monospace" font-size="8.5" text-anchor="middle">SPEED</text>
+      <text x="124" y="98" fill="#22D3EE" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="middle">68.4 t/s</text>
+      <text x="198" y="81" fill="#64748B" font-family="ui-monospace, monospace" font-size="8.5" text-anchor="middle">TEMP</text>
+      <text x="198" y="98" fill="#A78BFA" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" text-anchor="middle">0.20</text>
+
+      <!-- Output Box -->
+      <rect x="14" y="118" width="220" height="64" rx="10" fill="#06080E" stroke="#A78BFA" stroke-opacity="0.28"/>
+      <text x="24" y="137" fill="#E2E8F0" font-family="ui-monospace, monospace" font-size="10">Entities must report</text>
+      <text x="24" y="153" fill="#E2E8F0" font-family="ui-monospace, monospace" font-size="10">cyber incidents within</text>
+      <text x="24" y="169" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="10" font-weight="700">6 hours (RBI §4.2).</text>
+
+      <!-- Action Buttons -->
+      <rect x="14" y="192" width="76" height="30" rx="8" fill="#22D3EE" fill-opacity="0.18" stroke="#22D3EE" stroke-opacity="0.5"/>
+      <text x="52" y="211" fill="#A5F3FC" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" text-anchor="middle">▶ Stream</text>
+
+      <rect x="98" y="192" width="136" height="30" rx="8" fill="#8B5CF6" fill-opacity="0.28" stroke="#A78BFA" stroke-opacity="0.55"/>
+      <text x="166" y="211" fill="#EDE9FE" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" text-anchor="middle">✦ Run Attribution</text>
+
+      <circle cx="0" cy="117" r="5.5" fill="#A78BFA" stroke="#06070B" stroke-width="2"/>
+      <circle cx="248" cy="117" r="5.5" fill="#22D3EE" stroke="#06070B" stroke-width="2"/>
+    </g>
+  </g>
+</svg>
