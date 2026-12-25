@@ -1045,30 +1045,64 @@ export const LiveInteractiveTourHud: React.FC<{
   const steps: LiveTourStep[] = React.useMemo(
     () => [
       {
-        title: '1/6 · Spatial DAG & Auto-Arrange',
+        title: '1/6 · Attach a Real File to the DAG',
         description:
-          'We just auto-arranged your live System, Context, Memory, Prompt, and LLM nodes into clean topological columns.',
+          'Just like a real user dropping a file into the bottom Ask Bar, we attached "project_spec.md" as a live Context node and auto-arranged the canvas.',
         action: () => {
           const s = useGraphStore.getState();
           s.setViewMode('2d');
           s.setLedgerOpen(false);
           s.setEvalOpen(false);
           s.setTimelineOpen(false);
+          const already = s.nodes.some((n) => n.data?.title === '📄 project_spec.md');
+          const llm = s.nodes.find((n) => n.type === 'llm_runner');
+          if (!already && llm) {
+            const id = s.addNode('context_chunk');
+            s.updateNodeData(id, {
+              title: '📄 project_spec.md',
+              content:
+                'Loom lets developers attach files, folders, or images as Context nodes, mute noisy chunks, stream Gemini/Groq/Ollama answers, and measure exact token attribution.',
+              muted: false,
+            });
+            s.onConnect({ source: id, target: llm.id, sourceHandle: null, targetHandle: null });
+          }
           window.dispatchEvent(new Event('loom:auto-arrange'));
         },
       },
       {
-        title: '2/6 · Compile DAG & Token Budget',
+        title: '2/6 · Ask a Question & Stream Live AI',
         description:
-          'Compiling runs Kahn’s topological sort on your backend and updates the real-time context window budget bar above.',
+          'We typed a real user question into the Prompt node, compiled the DAG, and started streaming a live answer into the LLM Runner card!',
         action: () => {
-          void useGraphStore.getState().compileGraph();
+          const s = useGraphStore.getState();
+          const prompt = s.nodes.find((n) => n.type === 'prompt_query');
+          const llm = s.nodes.find((n) => n.type === 'llm_runner');
+          if (prompt) {
+            s.updateNodeData(prompt.id, {
+              content: 'Based on project_spec.md, how does Loom help developers test files and prompts?',
+            });
+          }
+          if (llm) {
+            s.updateNodeData(llm.id, { model: 'gemini-2.5-flash' });
+            s.setSelectedNodeId(llm.id);
+            void s.compileGraph().then(() => s.runLLMStream(llm.id));
+          }
         },
       },
       {
-        title: '3/6 · Time-Travel Branch Scrubber',
+        title: '3/6 · Leave-One-Out Attribution & Heatmaps',
         description:
-          'Scrub across immutable SQLite snapshots and preview earlier prompt revisions without losing your current work.',
+          'Running attribution scores every upstream node so glowing signal edges and D3 token heatmaps reveal which file or chunk actually drove the AI answer.',
+        action: () => {
+          const s = useGraphStore.getState();
+          const llm = s.nodes.find((n) => n.type === 'llm_runner');
+          if (llm) void s.runAttribution(llm.id);
+        },
+      },
+      {
+        title: '4/6 · Time-Travel Scrubber & Eval Suites',
+        description:
+          'Scrub across immutable SQLite branch snapshots or open Evals to run automated Case × Target regression checks.',
         action: () => {
           const s = useGraphStore.getState();
           s.setLedgerOpen(false);
@@ -1077,30 +1111,19 @@ export const LiveInteractiveTourHud: React.FC<{
         },
       },
       {
-        title: '4/6 · Automated Eval & Regression Suite',
+        title: '5/6 · 50/50 Pure Black & White Brutalist Mode',
         description:
-          'Run weighted Case × Target assertion suites with CI pass/fail gates right inside the workbench.',
+          'Flip effortlessly between Obsidian Atelier dark glass and pure #000000 / #FFFFFF harsh technical monochrome.',
         action: () => {
           const s = useGraphStore.getState();
           s.setTimelineOpen(false);
-          s.setLedgerOpen(false);
-          s.setEvalOpen(true);
-        },
-      },
-      {
-        title: '5/6 · 50/50 Pure Black & White Brutalist Mode',
-        description:
-          'Flip effortlessly between Obsidian Atelier dark glass and high-contrast 50/50 technical monochrome.',
-        action: () => {
-          const s = useGraphStore.getState();
-          s.setEvalOpen(false);
           s.setTheme('light');
         },
       },
       {
-        title: '6/6 · 3D Spatial Canvas (WebGL)',
+        title: '6/6 · 3D Spatial Canvas & Your Turn!',
         description:
-          'Inspect your entire prompt DAG in interactive 3D space powered by React Three Fiber & Drei. Click Finish to start building!',
+          'Explore your DAG in interactive WebGL 3D space. Click Finish to drop into the live workbench and attach your own files, folders, or images in the bottom Ask Bar!',
         action: () => {
           const s = useGraphStore.getState();
           s.setTheme('dark');
