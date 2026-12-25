@@ -1,11 +1,32 @@
-import React, { useMemo, useState } from 'react';
-import { Send, Sparkles, HelpCircle, X, Square, Cpu } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Send,
+  Sparkles,
+  HelpCircle,
+  X,
+  Square,
+  Cpu,
+  Paperclip,
+  FolderOpen,
+  Image as ImageIcon,
+  FileText,
+  PlayCircle,
+} from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 
+interface StagedAttachment {
+  id: string;
+  kind: 'file' | 'folder' | 'image';
+  name: string;
+  content: string;
+  previewUrl?: string;
+  meta: string;
+}
+
 const QUICK_EXAMPLES = [
+  'Analyze the attached context and list the top 3 risks or action items',
   'Explain how Loom measures which context chunks drive an LLM answer',
-  'Summarize the active context nodes in 3 bullet points',
-  'What happens if we mute a redundant RAG chunk?',
+  'Summarize the active context nodes in 3 concise bullet points',
 ];
 
 const MODELS = [
@@ -15,12 +36,49 @@ const MODELS = [
   { id: 'llama3.2:1b', label: 'Ollama Llama 3.2' },
 ];
 
+const IGNORED_DIRS = ['node_modules/', '.git/', 'dist/', 'build/', '__pycache__/', '.venv/', 'venv/'];
+const TEXT_EXTS = new Set([
+  'txt', 'md', 'markdown', 'json', 'yaml', 'yml', 'toml', 'ini', 'env',
+  'js', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h',
+  'css', 'scss', 'html', 'xml', 'svg', 'sql', 'sh', 'bash', 'csv', 'log',
+  'dockerfile', 'gitignore',
+]);
+
+function isLikelyTextFile(file: File): boolean {
+  if (file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml') {
+    return true;
+  }
+  const name = file.name.toLowerCase();
+  const ext = name.includes('.') ? name.split('.').pop() || '' : name;
+  return TEXT_EXTS.has(ext);
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readImageDimensions(dataUrl: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    const img = new window.Image();
+    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+    img.onerror = () => resolve({ w: 0, h: 0 });
+    img.src = dataUrl;
+  });
+}
+
 export const QuickAskBar: React.FC = () => {
   const nodes = useGraphStore((s) => s.nodes);
   const theme = useGraphStore((s) => s.theme);
   const isTimelineOpen = useGraphStore((s) => s.isTimelineOpen);
   const streamingNodeIds = useGraphStore((s) => s.streamingNodeIds);
   const attributingNodeId = useGraphStore((s) => s.attributingNodeId);
+  const addNode = useGraphStore((s) => s.addNode);
+  const onConnect = useGraphStore((s) => s.onConnect);
   const updateNodeData = useGraphStore((s) => s.updateNodeData);
   const setSelectedNodeId = useGraphStore((s) => s.setSelectedNodeId);
   const compileGraph = useGraphStore((s) => s.compileGraph);
@@ -30,37 +88,187 @@ export const QuickAskBar: React.FC = () => {
 
   const isLight = theme === 'light';
 
-  const promptNode = useMemo(
-    () => nodes.find((n) => n.type === 'prompt_query'),
-    [nodes]
-  );
-  const llmNode = useMemo(
-    () => nodes.find((n) => n.type === 'llm_runner'),
-    [nodes]
-  );
+  const promptNode = useMemo(() => nodes.find((n) => n.type === 'prompt_query'), [nodes]);
+  const llmNode = useMemo(() => nodes.find((n) => n.type === 'llm_runner'), [nodes]);
 
   const [question, setQuestion] = useState('');
   const [selectedModel, setSelectedModel] = useState<string>(
     () => (llmNode?.data?.model as string) || 'gemini-2.5-flash'
   );
+  const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
   const [showGuide, setShowGuide] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const isStreaming = llmNode ? Boolean(streamingNodeIds[llmNode.id]) : false;
   const isAttributing = llmNode ? attributingNodeId === llmNode.id : false;
 
+  const ingestFiles = async (fileList: FileList | File[], isFolder = false) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    if (isFolder) {
+      const firstPath = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+      const folderName = firstPath.includes('/') ? firstPath.split('/')[0] : 'Uploaded Folder';
+      const usable = files.filter((f) => {
+        const rel = ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name).toLowerCase();
+        return !IGNORED_DIRS.some((d) => rel.includes(d)) && isLikelyTextFile(f);
+      });
+      const picked = usable.slice(0, 10);
+      const sections: string[] = [
+        `Folder: ${folderName} (${usable.length} readable text/code files; showing top ${picked.length})`,
+      ];
+      for (const f of picked) {
+        const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+        const text = (await f.text()).slice(0, 1400);
+        sections.push(`\n--- ${rel} ---\n${text}`);
+      }
+      setAttachments((prev) => [
+        ...prev,
+        {
+          id: `att_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'folder',
+          name: folderName,
+          content: sections.join('\n').slice(0, 10000),
+          meta: `${picked.length} files`,
+        },
+      ]);
+      return;
+    }
+
+    const next: StagedAttachment[] = [];
+    for (const file of files.slice(0, 6)) {
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await readAsDataUrl(file);
+        const { w, h } = await readImageDimensions(dataUrl);
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        next.push({
+          id: `att_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'image',
+          name: file.name || 'pasted-image.png',
+          previewUrl: dataUrl,
+          content: `[Attached Image Context]\nFilename: ${file.name || 'pasted-image.png'}\nDimensions: ${w}x${h}px · Size: ${kb} KB · Type: ${file.type}\nUser Note: Analyze or reference this attached visual asset alongside the active prompt.`,
+          meta: `${w}×${h} · ${kb}KB`,
+        });
+      } else if (isLikelyTextFile(file)) {
+        const raw = await file.text();
+        const trimmed = raw.slice(0, 6000);
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        next.push({
+          id: `att_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'file',
+          name: file.name,
+          content: trimmed,
+          meta: `${kb}KB`,
+        });
+      } else {
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        next.push({
+          id: `att_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'file',
+          name: file.name,
+          content: `[Attached File]\nFilename: ${file.name}\nType: ${file.type || 'binary'} · Size: ${kb} KB\n(Tip: Paste text excerpts or attach .txt/.md/.json/.py/.ts/.csv files for full inline token attribution.)`,
+          meta: `${kb}KB`,
+        });
+      }
+    }
+    setAttachments((prev) => [...prev, ...next]);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void ingestFiles(pastedFiles, false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    if (e.dataTransfer?.files?.length) {
+      void ingestFiles(e.dataTransfer.files, false);
+    }
+  };
+
   const handleAsk = async (customPrompt?: string) => {
     const text = (customPrompt ?? question).trim();
-    if (!text || !llmNode) return;
+    if ((!text && attachments.length === 0) || !llmNode) return;
 
+    // 1. Convert any attached files / folders / images into real connected ContextNodes on the DAG
+    if (attachments.length > 0) {
+      for (const att of attachments) {
+        const nodeId = addNode('context_chunk');
+        const prefix = att.kind === 'folder' ? '📁' : att.kind === 'image' ? '🖼️' : '📄';
+        updateNodeData(nodeId, {
+          title: `${prefix} ${att.name}`,
+          content: att.content,
+          muted: false,
+        });
+        onConnect({
+          source: nodeId,
+          target: llmNode.id,
+          sourceHandle: null,
+          targetHandle: null,
+        });
+      }
+      setAttachments([]);
+      window.dispatchEvent(new Event('loom:auto-arrange'));
+    }
+
+    // 2. Update the Prompt node with the user's question
+    const finalQuestion =
+      text || 'Analyze the newly attached files/context and summarize the key insights.';
     if (promptNode) {
-      updateNodeData(promptNode.id, { content: text });
+      updateNodeData(promptNode.id, { content: finalQuestion });
     }
     updateNodeData(llmNode.id, { model: selectedModel });
     setSelectedNodeId(llmNode.id);
     if (!customPrompt) setQuestion('');
 
+    // 3. Compile DAG and stream live AI answer into the LLM node
     await compileGraph();
     await runLLMStream(llmNode.id);
+  };
+
+  const handleRunUserSimulation = async () => {
+    if (!llmNode) return;
+    setShowGuide(false);
+    const sampleId = addNode('context_chunk');
+    updateNodeData(sampleId, {
+      title: '📄 project_spec.md',
+      content:
+        'Project: Loom Spatial Debugger\nStack: React 19, React Flow, Three.js, FastAPI, SQLite\nGoal: Let developers attach files/folders, visually mute noisy RAG chunks, stream Gemini/Groq/Ollama outputs, and measure exact token attribution.',
+      muted: false,
+    });
+    onConnect({
+      source: sampleId,
+      target: llmNode.id,
+      sourceHandle: null,
+      targetHandle: null,
+    });
+    window.dispatchEvent(new Event('loom:auto-arrange'));
+
+    if (promptNode) {
+      updateNodeData(promptNode.id, {
+        content: 'Based on project_spec.md, what is the main goal of Loom and what stack does it use?',
+      });
+    }
+    updateNodeData(llmNode.id, { model: selectedModel });
+    setSelectedNodeId(llmNode.id);
+    await compileGraph();
+    await runLLMStream(llmNode.id);
+    await runAttribution(llmNode.id);
   };
 
   const handleAttribution = async () => {
@@ -72,8 +280,50 @@ export const QuickAskBar: React.FC = () => {
   if (isTimelineOpen) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-2xl pointer-events-auto">
-      {/* Interactive Help & Example Prompts Popover */}
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDraggingOver(true);
+      }}
+      onDragLeave={() => setIsDraggingOver(false)}
+      onDrop={handleDrop}
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[94vw] max-w-3xl pointer-events-auto"
+    >
+      {/* Hidden File / Folder / Image Inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void ingestFiles(e.target.files, false);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        webkitdirectory=""
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void ingestFiles(e.target.files, true);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) void ingestFiles(e.target.files, false);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Interactive Help & Live User Simulation Popover */}
       {showGuide && (
         <div
           className={`mb-2.5 p-4 text-xs transition-all ${
@@ -88,7 +338,7 @@ export const QuickAskBar: React.FC = () => {
                 isLight ? 'bg-black text-white px-2 py-0.5' : 'text-cyan-300'
               }`}
             >
-              How to Interact with Loom
+              How to Add Files, Paste Anything & Run AI
             </span>
             <button
               type="button"
@@ -102,60 +352,103 @@ export const QuickAskBar: React.FC = () => {
 
           <ul className="space-y-1.5 text-[11.5px] leading-relaxed mb-3">
             <li>
-              <strong>1. Ask Anything:</strong> Type any question in the bar below and press{' '}
-              <code className="px-1 py-0.5 rounded bg-white/10">Enter</code> — it updates the Prompt node and streams a live AI answer into the LLM card.
+              <strong>1. Attach File / Folder / Image:</strong> Click <strong>📎</strong> (files),{' '}
+              <strong>📁</strong> (entire project folder), <strong>🖼️</strong> (image),{' '}
+              <strong>drag & drop</strong> onto this bar, or press <strong>Cmd/Ctrl+V</strong> to paste an image — each item becomes a live connected Context card on the canvas!
             </li>
             <li>
-              <strong>2. Edit or Mute Context:</strong> Click inside any <strong>System</strong>,{' '}
-              <strong>Context</strong>, or <strong>Memory</strong> card on the canvas to edit text or toggle mute without deleting it.
+              <strong>2. Ask Anything & Run:</strong> Type your question below, pick Gemini / Groq / Ollama, and press <strong>Enter</strong> (or <strong>Ask</strong>) to compile the DAG and stream the live answer.
             </li>
             <li>
-              <strong>3. Run Attribution:</strong> Click <strong>Attribute</strong> (or the sparkle button on the LLM node) to see glowing edges & D3 token heatmaps showing which chunks drove the answer.
-            </li>
-            <li>
-              <strong>4. Explore Views:</strong> Use the top bar to switch <strong>Dark / 50-50 White</strong>, toggle <strong>3D View</strong>, scrub <strong>Timeline</strong>, run <strong>Evals</strong>, or replay the <strong>Demo</strong>.
+              <strong>3. Inspect Attribution:</strong> Click <strong>Attribute</strong> to highlight glowing signal edges and D3 token heatmaps showing which file or chunk drove the answer.
             </li>
           </ul>
 
-          <div className="space-y-1.5">
-            <div
-              className={`text-[10px] font-mono uppercase tracking-wider ${
-                isLight ? 'text-black/70 font-bold' : 'text-slate-400'
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleRunUserSimulation()}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold transition-colors ${
+                isLight
+                  ? 'bg-black text-white border border-black'
+                  : 'rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950'
               }`}
             >
-              Try asking right now:
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  onClick={() => {
-                    setShowGuide(false);
-                    void handleAsk(ex);
-                  }}
-                  className={`text-left text-[11px] px-2.5 py-1 transition-colors ${
-                    isLight
-                      ? 'border border-black text-black hover:bg-black hover:text-white'
-                      : 'rounded-lg bg-white/[0.05] hover:bg-cyan-400/15 text-slate-300 hover:text-cyan-200 border border-white/[0.08]'
-                  }`}
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
+              <PlayCircle className="w-3.5 h-3.5" />
+              <span>Simulate User Test (Attach File → Ask → Attribute)</span>
+            </button>
+
+            {QUICK_EXAMPLES.slice(0, 2).map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => {
+                  setShowGuide(false);
+                  void handleAsk(ex);
+                }}
+                className={`text-left text-[11px] px-2.5 py-1.5 transition-colors ${
+                  isLight
+                    ? 'border border-black text-black hover:bg-black hover:text-white'
+                    : 'rounded-lg bg-white/[0.05] hover:bg-cyan-400/15 text-slate-300 hover:text-cyan-200 border border-white/[0.08]'
+                }`}
+              >
+                {ex}
+              </button>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Main Floating Ask-Anything Bar */}
+      {/* Staged Attachment Preview Chips (Files, Folders, Images) */}
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2 px-1">
+          {attachments.map((att) => (
+            <div
+              key={att.id}
+              className={`flex items-center gap-2 px-2.5 py-1.5 text-[11px] font-mono ${
+                isLight
+                  ? 'bg-white border-2 border-black shadow-[3px_3px_0px_#000] text-black'
+                  : 'rounded-xl bg-[#0D1326]/95 border border-cyan-400/35 text-slate-100 shadow-lg'
+              }`}
+            >
+              {att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="w-6 h-6 object-cover rounded border border-white/20 shrink-0"
+                />
+              ) : att.kind === 'folder' ? (
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              ) : (
+                <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              )}
+              <span className="max-w-[140px] truncate font-semibold">{att.name}</span>
+              <span className="text-[10px] opacity-65">{att.meta}</span>
+              <button
+                type="button"
+                onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                aria-label={`Remove ${att.name}`}
+                className="opacity-65 hover:opacity-100"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Main Floating Ask-Anything & Multimodal Attach Bar */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void handleAsk();
         }}
-        className={`flex items-center gap-2 p-2 transition-all ${
-          isLight
+        className={`flex items-center gap-1.5 p-2 transition-all ${
+          isDraggingOver
+            ? isLight
+              ? 'bg-black text-white border-2 border-black'
+              : 'rounded-2xl bg-cyan-950/90 border-2 border-cyan-400 shadow-[0_0_30px_rgba(34,211,238,0.45)]'
+            : isLight
             ? 'bg-white border-2 border-black shadow-[5px_5px_0px_#000000] font-mono text-black'
             : 'rounded-2xl bg-[#0B1020]/92 backdrop-blur-2xl border border-white/[0.12] shadow-[0_18px_50px_rgba(0,0,0,0.72)] text-slate-100'
         }`}
@@ -164,7 +457,7 @@ export const QuickAskBar: React.FC = () => {
           type="button"
           onClick={() => setShowGuide((g) => !g)}
           aria-pressed={showGuide}
-          title="How to use Loom & example prompts"
+          title="How to use Loom & run a live user test"
           className={`p-2 shrink-0 transition-colors ${
             isLight
               ? showGuide
@@ -178,11 +471,56 @@ export const QuickAskBar: React.FC = () => {
           <HelpCircle className="w-4 h-4" />
         </button>
 
+        {/* Attach File / Folder / Image Buttons */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach File (.txt, .md, .py, .ts, .json, .csv...)"
+            className={`p-2 transition-colors ${
+              isLight
+                ? 'border border-black/40 text-black hover:bg-black hover:text-white'
+                : 'rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 border border-white/[0.08]'
+            }`}
+          >
+            <Paperclip className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => folderInputRef.current?.click()}
+            title="Attach Project Folder"
+            className={`hidden sm:inline-flex p-2 transition-colors ${
+              isLight
+                ? 'border border-black/40 text-black hover:bg-black hover:text-white'
+                : 'rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 border border-white/[0.08]'
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            title="Attach Image (or press Cmd/Ctrl+V to paste)"
+            className={`p-2 transition-colors ${
+              isLight
+                ? 'border border-black/40 text-black hover:bg-black hover:text-white'
+                : 'rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 border border-white/[0.08]'
+            }`}
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         <input
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask Loom anything... (streams live AI into the graph)"
+          onPaste={handlePaste}
+          placeholder={
+            isDraggingOver
+              ? 'Drop files, folders, or images here...'
+              : 'Ask anything, paste text/images, or attach files & folders...'
+          }
           className={`flex-1 min-w-0 bg-transparent px-2 py-1.5 text-xs focus:outline-none ${
             isLight
               ? 'text-black placeholder:text-black/45 font-mono'
@@ -192,7 +530,7 @@ export const QuickAskBar: React.FC = () => {
 
         {/* Compact Model Picker */}
         <div
-          className={`hidden sm:flex items-center gap-1 px-2 py-1 shrink-0 ${
+          className={`hidden md:flex items-center gap-1 px-2 py-1 shrink-0 ${
             isLight
               ? 'border border-black/40 text-black'
               : 'rounded-xl bg-white/[0.04] border border-white/[0.08] text-slate-300'
@@ -224,7 +562,7 @@ export const QuickAskBar: React.FC = () => {
           onClick={() => void handleAttribution()}
           disabled={!llmNode || isAttributing || isStreaming}
           title="Run Leave-One-Out Attribution Heatmap"
-          className={`hidden md:flex items-center gap-1 px-2.5 py-2 text-[11px] font-mono font-semibold shrink-0 disabled:opacity-40 transition-colors ${
+          className={`hidden lg:flex items-center gap-1 px-2.5 py-2 text-[11px] font-mono font-semibold shrink-0 disabled:opacity-40 transition-colors ${
             isLight
               ? 'border border-black text-black hover:bg-black hover:text-white'
               : 'rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-400/30'
@@ -251,7 +589,7 @@ export const QuickAskBar: React.FC = () => {
         ) : (
           <button
             type="submit"
-            disabled={!question.trim() || !llmNode}
+            disabled={(!question.trim() && attachments.length === 0) || !llmNode}
             className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono font-bold shrink-0 disabled:opacity-40 transition-all ${
               isLight
                 ? 'bg-black text-white border border-black hover:opacity-85'
