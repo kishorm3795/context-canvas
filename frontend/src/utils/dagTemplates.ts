@@ -298,7 +298,10 @@ export function parseOpenAIMessagesToDag(rawJson: string): {
   let yCursor = 40;
   let lastUserIdx = -1;
   messages.forEach((m, i) => {
-    if (m?.role === 'user') lastUserIdx = i;
+    const role = typeof m?.role === 'string' ? m.role.toLowerCase() : 'user';
+    if (role === 'user' && extractMessageText(m?.content).trim().length > 0) {
+      lastUserIdx = i;
+    }
   });
 
   messages.forEach((msg, idx) => {

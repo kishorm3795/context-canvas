@@ -46,4 +46,42 @@ describe('DAG starter templates & OpenAI message importer', () => {
     assert.ok(parseOpenAIMessagesToDag('{"foo": 1}').error);
     assert.ok(parseOpenAIMessagesToDag('[]').error);
   });
+
+  it('handles capitalized User roles, trailing empty user messages, and non-string content', () => {
+    const capRes = parseOpenAIMessagesToDag(
+      JSON.stringify([
+        { role: 'System', content: 'Be helpful.' },
+        { role: 'User', content: 'First question' },
+        { role: 'Assistant', content: 'Answer' },
+        { role: 'User', content: 'Follow-up' },
+      ]),
+    );
+    assert.equal(capRes.error, undefined);
+    assert.ok(capRes.nodes.some((n) => n.type === 'prompt_query' && n.data.content === 'Follow-up'));
+
+    const trailingEmptyRes = parseOpenAIMessagesToDag(
+      JSON.stringify([
+        { role: 'user', content: 'Real question' },
+        { role: 'user', content: '   ' },
+      ]),
+    );
+    assert.equal(trailingEmptyRes.error, undefined);
+    assert.ok(
+      trailingEmptyRes.nodes.some(
+        (n) => n.type === 'prompt_query' && n.data.content === 'Real question',
+      ),
+    );
+
+    const nonStringRes = parseOpenAIMessagesToDag(
+      JSON.stringify([
+        { role: 'user', content: 'Prompt text' },
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] },
+        { role: 'user', content: 12345 },
+      ]),
+    );
+    assert.equal(nonStringRes.error, undefined);
+    assert.ok(
+      nonStringRes.nodes.some((n) => n.type === 'prompt_query' && n.data.content === 'Prompt text'),
+    );
+  });
 });
