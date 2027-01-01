@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -41,42 +40,11 @@ _HEDGE_TERMS = frozenset(
 
 
 def get_llama_cpp_status() -> InferenceBackendInfo:
-    """Detect optional `llama-cpp-python` runtime and configured GGUF path without hard dependency."""
-    installed = importlib.util.find_spec("llama_cpp") is not None
-    gguf_path = os.getenv("LLAMA_GGUF_PATH", "").strip()
-    if installed and gguf_path:
-        exists = os.path.isfile(gguf_path)
-        return InferenceBackendInfo(
-            id="llama_cpp",
-            name="llama-cpp-python (Local GGUF)",
-            available=exists,
-            supports_logprobs=True,
-            supports_attention_weights=True,
-            supports_kv_cache_fork=True,
-            details=(
-                f"Ready with GGUF model at {gguf_path}"
-                if exists
-                else f"Installed, but LLAMA_GGUF_PATH not found: {gguf_path}"
-            ),
-        )
-    if installed:
-        return InferenceBackendInfo(
-            id="llama_cpp",
-            name="llama-cpp-python (Local GGUF)",
-            available=False,
-            supports_logprobs=True,
-            supports_attention_weights=True,
-            supports_kv_cache_fork=True,
-            details="Installed. Set LLAMA_GGUF_PATH to enable direct logits, attention matrices, and KV-cache control.",
-        )
     return InferenceBackendInfo(
         id="llama_cpp",
         name="llama-cpp-python (Local GGUF)",
         available=False,
-        supports_logprobs=True,
-        supports_attention_weights=True,
-        supports_kv_cache_fork=True,
-        details="Optional backend not installed. Install `llama-cpp-python` and set LLAMA_GGUF_PATH for raw logits/attention weights.",
+        details="llama-cpp-python is not yet wired into the inference pipeline.",
     )
 
 
