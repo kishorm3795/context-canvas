@@ -85,6 +85,10 @@ docker compose up --build
 ```
 Open `http://localhost:8000` (includes a persistent `loom_data` volume for SQLite snapshots, branches, and eval runs). Pass `GEMINI_API_KEY` or `GROQ_API_KEY` in your shell or `.env` for live cloud models — leave blank for zero-cost fallback mode.
 
+The unauthenticated dashboard is published on loopback only. Compose maps `host.docker.internal` to the Docker host gateway, including on Linux Docker Engine. When using host Ollama, keep the default `OLLAMA_BASE_URL=http://host.docker.internal:11434` (a copied `.env.example` may otherwise point to loopback inside the container). Ollama must listen on an address reachable from the container; do not expose it publicly.
+
+Compose also accepts `LOOM_RATE_LIMIT_PER_MIN` (default 60, 0 disables), `OLLAMA_CONNECT_TIMEOUT_SECONDS` (1.5), `OLLAMA_READ_TIMEOUT_SECONDS` (30) and `LLAMA_GGUF_PATH` (optional path inside the container; the optional backend and model must be available there).
+
 ### Local Development Setup
 
 #### 1. Backend (FastAPI)
@@ -114,7 +118,7 @@ Copy [.env.example](.env.example) to `.env` and set **any** of:
 #### 4. Standalone Docker Build
 ```bash
 docker build -t loom-context-canvas .
-docker run -p 8000:8000 -v loom_data:/app/backend/data -e GEMINI_API_KEY="your_key" loom-context-canvas
+docker run -p 127.0.0.1:8000:8000 -v loom_data:/app/backend/data -e GEMINI_API_KEY="your_key" loom-context-canvas
 ```
 Includes a pre-configured [render.yaml](render.yaml) Blueprint, [docker-compose.yml](docker-compose.yml), and multi-stage non-root [Dockerfile](Dockerfile) for single-service deployment.
 
