@@ -36,6 +36,7 @@ export interface ContextChunkData {
   token_count: number;
   muted: boolean;
   weight: number;
+  rag_role?: 'gold' | 'distractor' | 'none';
   attribution_score?: number;
   token_highlights?: TokenHighlight[];
   token_attention?: TokenAttentionItem[];

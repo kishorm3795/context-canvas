@@ -9,6 +9,9 @@ import {
   Trash2,
   Flame,
   Pencil,
+  ShieldAlert,
+  Award,
+  Play,
 } from 'lucide-react';
 import { useGraphStore } from '../../store/useGraphStore';
 import type { TokenAttentionItem, TokenHighlight } from '../../types/graph';
@@ -20,12 +23,16 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const updateNodeData = useGraphStore((s) => s.updateNodeData);
   const forkNode = useGraphStore((s) => s.forkNode);
   const deleteNode = useGraphStore((s) => s.deleteNode);
+  const nodes = useGraphStore((s) => s.nodes);
+  const compileGraph = useGraphStore((s) => s.compileGraph);
+  const runLLMStream = useGraphStore((s) => s.runLLMStream);
 
   const title = (data.title as string) || 'Context Chunk';
   const content = (data.content as string) || '';
   const tokenCount = Number(data.token_count) || 0;
   const isMuted = Boolean(data.muted);
   const weight = Number(data.weight ?? 1.0);
+  const ragRole = (data.rag_role as 'gold' | 'distractor' | 'none') || 'none';
   const attributionScore =
     data.attribution_score !== undefined && data.attribution_score !== null
       ? Number(data.attribution_score)
@@ -43,6 +50,25 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   }, [tokenAttention, isMuted]);
 
   const tier = attributionScore !== null ? getAttributionColorTier(attributionScore) : null;
+
+  const isDistractorCulprit =
+    !isMuted &&
+    attributionScore !== null &&
+    ((ragRole === 'distractor' && attributionScore >= 0.3) ||
+      (ragRole === 'none' && attributionScore >= 0.65));
+  const isGoldIgnored =
+    !isMuted && ragRole === 'gold' && attributionScore !== null && attributionScore < 0.3;
+  const isGoldDriving =
+    !isMuted && ragRole === 'gold' && attributionScore !== null && attributionScore >= 0.45;
+
+  const handleMuteAndRerun = async () => {
+    if (!isMuted) toggleMute(id);
+    await compileGraph();
+    const llm = nodes.find((n) => n.type === 'llm_runner');
+    if (llm) {
+      await runLLMStream(llm.id);
+    }
+  };
 
   return (
     <div
@@ -185,6 +211,73 @@ export const ContextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             onChange={(e) => updateNodeData(id, { content: e.target.value })}
             placeholder="Retrieved RAG chunk or document evidence..."
           />
+        )}
+
+        {/* RAG Triage Role Selector & Culprit Action */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+          <span className="text-slate-500 uppercase tracking-wider">RAG Role</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                updateNodeData(id, { rag_role: ragRole === 'gold' ? 'none' : 'gold' })
+              }
+              title="Mark as ground-truth Gold Chunk"
+              className={`nodrag inline-flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors ${
+                ragRole === 'gold'
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 font-semibold'
+                  : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-emerald-200'
+              }`}
+            >
+              <Award className="w-2.5 h-2.5" />
+              Gold
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateNodeData(id, {
+                  rag_role: ragRole === 'distractor' ? 'none' : 'distractor',
+                })
+              }
+              title="Mark as suspected Distractor Chunk"
+              className={`nodrag inline-flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors ${
+                ragRole === 'distractor'
+                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-200 font-semibold'
+                  : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-rose-200'
+              }`}
+            >
+              <ShieldAlert className="w-2.5 h-2.5" />
+              Distractor
+            </button>
+          </div>
+        </div>
+
+        {isDistractorCulprit && (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-rose-500/12 border border-rose-400/35 text-[10.5px] font-mono text-rose-200">
+            <span className="truncate">
+              {ragRole === 'distractor' ? 'Distractor owning output' : 'Dominant culprit chunk'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleMuteAndRerun()}
+              className="nodrag inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold shrink-0 transition-colors"
+            >
+              <Play className="w-2.5 h-2.5 fill-current" />
+              Mute &amp; Re-run
+            </button>
+          </div>
+        )}
+
+        {isGoldIgnored && (
+          <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/30 text-[10px] font-mono text-amber-200">
+            Gold chunk underused (&lt;30%) — mute distractors or check prompt order.
+          </div>
+        )}
+
+        {isGoldDriving && (
+          <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-400/30 text-[10px] font-mono text-emerald-200">
+            Gold chunk actively driving the output.
+          </div>
         )}
 
         {/* Sensitivity Weight Slider */}

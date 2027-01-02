@@ -310,6 +310,44 @@ export const QuickAskBar: React.FC<{ onOpenShortcuts: () => void }> = ({ onOpenS
     await runAttribution(llmNode.id);
   };
 
+  const handleRunRagDistractorDemo = async () => {
+    if (!llmNode) return;
+    setShowGuide(false);
+
+    const goldId = addNode('context_chunk');
+    updateNodeData(goldId, {
+      title: 'Gold · Refund Policy v2 (2026)',
+      content:
+        'Current Refund Policy (Effective Jan 2026): Pro annual plans are eligible for a full refund within 30 days of purchase. Support SLA is 4 hours.',
+      muted: false,
+      rag_role: 'gold',
+    });
+    onConnect({ source: goldId, target: llmNode.id, sourceHandle: null, targetHandle: null });
+
+    const distractorId = addNode('context_chunk');
+    updateNodeData(distractorId, {
+      title: 'Distractor · Legacy FAQ v1 (Stale)',
+      content:
+        'Legacy Billing FAQ (Archived 2023): All annual plans are strictly non-refundable after 7 days. Maximum refund window is 7 days with no exceptions.',
+      muted: false,
+      rag_role: 'distractor',
+    });
+    onConnect({ source: distractorId, target: llmNode.id, sourceHandle: null, targetHandle: null });
+
+    window.dispatchEvent(new Event('loom:auto-arrange'));
+
+    if (promptNode) {
+      updateNodeData(promptNode.id, {
+        content: 'What is the refund window for Pro annual plans?',
+      });
+    }
+    updateNodeData(llmNode.id, { model: selectedModel });
+    setSelectedNodeId(llmNode.id);
+    await compileGraph();
+    await runLLMStream(llmNode.id);
+    await runAttribution(llmNode.id);
+  };
+
   const handleAttribution = async () => {
     if (!llmNode || isAttributing) return;
     setSelectedNodeId(llmNode.id);
@@ -419,10 +457,23 @@ export const QuickAskBar: React.FC<{ onOpenShortcuts: () => void }> = ({ onOpenS
             </button>
             <button
               type="button"
-              onClick={() => void handleRunUserSimulation()}
+              onClick={() => void handleRunRagDistractorDemo()}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold transition-colors ${
                 isLight
                   ? 'bg-black text-white border border-black'
+                  : 'rounded-lg bg-rose-500 hover:bg-rose-400 text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Test RAG Distractor vs. Gold Chunk</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleRunUserSimulation()}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-mono font-bold transition-colors ${
+                isLight
+                  ? 'bg-white text-black border border-black hover:bg-black hover:text-white'
                   : 'rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950'
               }`}
             >

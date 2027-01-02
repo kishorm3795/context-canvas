@@ -35,6 +35,9 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   const [selectedBranchId, setSelectedBranchId] = useState<string>('__all__');
 
   const nodes = useGraphStore((s) => s.nodes);
+  const toggleMute = useGraphStore((s) => s.toggleMute);
+  const compileGraph = useGraphStore((s) => s.compileGraph);
+  const runLLMStream = useGraphStore((s) => s.runLLMStream);
 
   const compileResult = useGraphStore((s) => s.compileResult);
   const lastAttributionResult = useGraphStore((s) => s.lastAttributionResult);
@@ -75,6 +78,49 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
     : [];
 
   const attributedCount = attributionEntries.length;
+
+  const ragTriage = (() => {
+    const activeCtx = attributionEntries.filter(
+      (e) => !e.muted && e.node_type === 'context_chunk'
+    );
+    if (activeCtx.length === 0) return null;
+    const topChunk = activeCtx[0];
+    const roleOf = (nid: string) =>
+      (nodes.find((n) => n.id === nid)?.data?.rag_role as string) || 'none';
+    const goldChunk = activeCtx.find((e) => roleOf(e.node_id) === 'gold');
+    const topRole = roleOf(topChunk.node_id);
+
+    if (topRole === 'distractor' || (goldChunk && topChunk.node_id !== goldChunk.node_id && topChunk.attribution_score > goldChunk.attribution_score)) {
+      return {
+        status: 'distractor_hijack' as const,
+        label: 'Distractor Hijack Detected',
+        detail: `"${topChunk.title}" owns ${Math.round(topChunk.attribution_score * 100)}% of the output${goldChunk ? ` while Gold chunk "${goldChunk.title}" sits at ${Math.round(goldChunk.attribution_score * 100)}%` : ''}.`,
+        culpritId: topChunk.node_id,
+      };
+    }
+    if (goldChunk && goldChunk.attribution_score < 0.3) {
+      return {
+        status: 'generation_failure' as const,
+        label: 'Generation Failure (Gold Underused)',
+        detail: `Gold chunk "${goldChunk.title}" is in context (${Math.round(goldChunk.attribution_score * 100)}%) but barely drives the answer.`,
+        culpritId: null,
+      };
+    }
+    if (goldChunk) {
+      return {
+        status: 'grounded' as const,
+        label: 'Grounded — Gold Chunk Owns Output',
+        detail: `Gold chunk "${goldChunk.title}" leads attribution at ${Math.round(goldChunk.attribution_score * 100)}%.`,
+        culpritId: null,
+      };
+    }
+    return {
+      status: 'ranked' as const,
+      label: 'Top Output Driver Identified',
+      detail: `"${topChunk.title}" owns ${Math.round(topChunk.attribution_score * 100)}% of the output. Tag Gold / Distractor roles on Context cards to triage RAG failures.`,
+      culpritId: topChunk.attribution_score >= 0.55 ? topChunk.node_id : null,
+    };
+  })();
 
   const copyPrompt = () => {
     if (!displayedPrompt || !navigator.clipboard?.writeText) return;
@@ -466,6 +512,44 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                   <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] font-mono text-amber-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>Fallback reason: {lastAttributionResult.fallback_reason}</span>
+                  </div>
+                )}
+
+                {ragTriage && (
+                  <div
+                    className={`p-3 rounded-xl border font-mono text-[11px] flex items-center justify-between gap-3 ${
+                      ragTriage.status === 'distractor_hijack'
+                        ? 'bg-rose-500/12 border-rose-400/35 text-rose-200'
+                        : ragTriage.status === 'generation_failure'
+                        ? 'bg-amber-500/12 border-amber-400/35 text-amber-200'
+                        : ragTriage.status === 'grounded'
+                        ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                        : 'bg-cyan-500/10 border-cyan-400/30 text-cyan-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider font-bold">
+                        RAG Triage · {ragTriage.label}
+                      </div>
+                      <div className="text-[11px] font-sans opacity-90 mt-0.5">
+                        {ragTriage.detail}
+                      </div>
+                    </div>
+                    {ragTriage.culpritId && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!ragTriage.culpritId) return;
+                          toggleMute(ragTriage.culpritId);
+                          await compileGraph();
+                          const llm = nodes.find((n) => n.type === 'llm_runner');
+                          if (llm) await runLLMStream(llm.id);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[10.5px] font-bold shrink-0 transition-colors"
+                      >
+                        Mute Culprit &amp; Re-run
+                      </button>
+                    )}
                   </div>
                 )}
 
