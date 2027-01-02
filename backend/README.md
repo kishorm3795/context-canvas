@@ -3,7 +3,7 @@ FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite sna
 
 ## Endpoints (Phase 6)
 - `GET /api/health` — Service readiness (`version: "0.6.0"`) and active feature list (including `radix_kv_cache`, `token_logprobs`, `hallucination_pruning`, `spatial_3d_view`, `temporal_undo_redo`)
-- `GET /api/inference/backends` — Runtime discovery for Ollama REST API, optional `llama-cpp-python` (`LLAMA_GGUF_PATH`), and deterministic fallback
+- `GET /api/inference/backends` — Lists Ollama, Gemini, Groq, and deterministic fallback. The `llama_cpp` entry is reserved and reports `available: false` because Loom cannot run GGUF models directly.
 - `GET /api/radix/tree` — Inspect RadixAttention-inspired prefix-tree KV-cache nodes and hit-rate telemetry
 - `POST /api/radix/insert` — Insert/match a prompt prefix in the radix tree (splitting diverging edges automatically)
 - `POST /api/radix/fork` — Fork a named branch off an existing cached KV prefix node
@@ -54,4 +54,3 @@ FastAPI asynchronous telemetry, context compilation, diff/similarity, SQLite sna
 - `LOOM_ALLOWED_ORIGINS` — Comma-separated CORS origins (default: `http://localhost:5173,http://127.0.0.1:5173`; credentials are disabled automatically if `*` is specified)
 - `LOOM_RATE_LIMIT_PER_MIN` — Optional per-IP requests/min limit for inference and attribution endpoints (default: `0`, disabled)
 - `LOOM_SKIP_DOTENV` — Set to `1`, `true`, or `yes` to skip loading repo-root `.env` on startup (default: unset)
-- `LLAMA_GGUF_PATH` — Optional path to a local GGUF model when `llama-cpp-python` is installed

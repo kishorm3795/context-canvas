@@ -4,7 +4,6 @@ import math
 import httpx
 from fastapi.testclient import TestClient
 
-from app.inference import get_llama_cpp_status
 from app.main import app
 from app.radix_cache import RadixKVCache
 
@@ -80,6 +79,27 @@ def test_radix_prefix_tree_split_reuse_fork_and_prune():
     assert cache.prune("radix_root") == (False, 0)
 
 
+def test_llama_cpp_stays_unavailable_with_package_and_model(tmp_path, monkeypatch):
+    _setup_offline_app(monkeypatch, tmp_path / "backends.db")
+    # Simulate a discoverable package and an existing model without loading either.
+    (tmp_path / "llama_cpp.py").touch()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    model = tmp_path / "model.gguf"
+    model.touch()
+    monkeypatch.setenv("LLAMA_GGUF_PATH", str(model))
+
+    with TestClient(app) as client:
+        backends = client.get("/api/inference/backends").json()["backends"]
+
+    assert {b["id"] for b in backends} == {"ollama", "gemini", "groq", "llama_cpp", "fallback"}
+    llama = next(b for b in backends if b["id"] == "llama_cpp")
+    assert llama["available"] is False
+    assert llama["supports_logprobs"] is False
+    assert llama["supports_attention_weights"] is False
+    assert llama["supports_kv_cache_fork"] is False
+    assert "not yet wired into the inference pipeline" in llama["details"]
+
+
 def test_sse_logprobs_alternatives_and_radix_kv_cache_fallback(tmp_path, monkeypatch):
     _setup_offline_app(monkeypatch, tmp_path / "phase6_fallback.db")
 
@@ -88,10 +108,6 @@ def test_sse_logprobs_alternatives_and_radix_kv_cache_fallback(tmp_path, monkeyp
         assert health["version"] == "0.6.0"
         assert "radix_kv_cache" in health["features"]
         assert "token_logprobs" in health["features"]
-
-        backends = client.get("/api/inference/backends").json()["backends"]
-        assert {b["id"] for b in backends} == {"ollama", "gemini", "groq", "llama_cpp", "fallback"}
-        assert get_llama_cpp_status().supports_attention_weights is True
 
         prompt = "System: regulatory audit. Entities must report cyber incidents within 6 hours."
         r1 = client.post(

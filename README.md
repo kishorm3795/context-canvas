@@ -31,7 +31,7 @@ Debugging long prompts and RAG pipelines in raw text editors hides which context
 - **Fork, diff, time-travel & evaluate:** Spawn side-by-side A/B `DiffForkNode` comparisons, scrub across SQLite branch lineage in a floating Time-Travel bar, run weighted Case × Target regression eval suites with flakiness stats, paginated history & CI gating, and copy compiled prompts as **cURL / Python / TypeScript**.
 - **Starter templates & JSON import:** Load built-in presets (*RAG Hallucination Debug*, *Prompt Injection Guardrail*, *Codebase Context Packing*) or paste OpenAI/Groq/Ollama `messages` JSON directly onto the canvas.
 - **Switch themes & dimensions:** Toggle between **Obsidian Atelier** (dark glassmorphic HUD) and a **50/50 pure black & white brutalist** light mode, or flip the entire graph into an interactive **React Three Fiber 3D spatial view**.
-- **Works anywhere:** Supports live **Google Gemini API**, **Groq Cloud API**, local **Ollama**, optional `llama-cpp-python`, and a zero-dependency **deterministic fallback** engine for instant demos.
+- **Works anywhere:** Supports live **Google Gemini API**, **Groq Cloud API**, local **Ollama**, and a zero-dependency **deterministic fallback** engine for instant demos.
 
 ### How Loom Compares
 | Capability | Loom (ContextGraph) | Promptfoo | LangSmith / Arize Phoenix |
