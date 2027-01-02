@@ -297,13 +297,14 @@ export function parseOpenAIMessagesToDag(rawJson: string): {
   const runnerId = `imp_llm_${Math.random().toString(36).slice(2, 7)}`;
   let yCursor = 40;
   let lastUserIdx = -1;
-  messages.forEach((m, i) => {
-    if (m?.role === 'user') lastUserIdx = i;
+  const normalizedMessages = messages.map((msg, idx) => {
+    const role = typeof msg?.role === 'string' ? msg.role.toLowerCase() : undefined;
+    const text = extractMessageText(msg?.content).trim();
+    if (role === 'user' && text) lastUserIdx = idx;
+    return { role: role ?? 'user', text };
   });
 
-  messages.forEach((msg, idx) => {
-    const role = typeof msg?.role === 'string' ? msg.role.toLowerCase() : 'user';
-    const text = extractMessageText(msg?.content).trim();
+  normalizedMessages.forEach(({ role, text }, idx) => {
     if (!text) return;
 
     const id = `imp_${role}_${idx}`;

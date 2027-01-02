@@ -4,7 +4,23 @@ function escapeSingleQuotedShell(value: string): string {
   return value.replace(/'/g, "'\\''");
 }
 
-function resolveEndpoint(model: string): { url: string; keyEnv: string } {
+function pythonLiteral(value: unknown, indent = ''): string {
+  if (value === null) return 'None';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (typeof value === 'number' && !Number.isFinite(value)) return 'None';
+  if (typeof value !== 'object') return JSON.stringify(value);
+
+  const next = indent + '    ';
+  const array = Array.isArray(value);
+  const [open, close] = array ? ['[', ']'] : ['{', '}'];
+  const fields = array
+    ? value.map(item => pythonLiteral(item, next))
+    : Object.entries(value).map(([key, item]) => JSON.stringify(key) + ': ' + pythonLiteral(item, next));
+  if (!fields.length) return open + close;
+  return open + '\n' + next + fields.join(',\n' + next) + '\n' + indent + close;
+}
+
+function resolveEndpoint(model: string): { url: string; keyEnv?: string } {
   const lower = model.toLowerCase();
   if (lower.startsWith('gemini')) {
     return {
@@ -20,7 +36,6 @@ function resolveEndpoint(model: string): { url: string; keyEnv: string } {
   }
   return {
     url: 'http://127.0.0.1:11434/api/generate',
-    keyEnv: 'OLLAMA_BASE_URL',
   };
 }
 
@@ -35,9 +50,9 @@ export function buildCodeSnippet(
 ): string {
   if (format === 'prompt') return prompt;
 
-  const cleanModel = model.startsWith('groq:') ? model.slice(5) : model;
-  const isGemini = cleanModel.toLowerCase().startsWith('gemini');
+  const cleanModel = model.replace(/^groq:/i, '');
   const { url, keyEnv } = resolveEndpoint(model);
+  const isGemini = keyEnv === 'GEMINI_API_KEY';
 
   const payload = isGemini
     ? {
@@ -78,10 +93,7 @@ export function buildCodeSnippet(
       'import os',
       'import httpx',
       '',
-      `payload = ${JSON.stringify(payload, null, 2)
-        .replace(/: true\b/g, ': True')
-        .replace(/: false\b/g, ': False')
-        .replace(/: null\b/g, ': None')}`,
+      `payload = ${pythonLiteral(payload)}`,
       '',
       'response = httpx.post(',
       `    "${url}",`,

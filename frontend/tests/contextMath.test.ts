@@ -97,6 +97,20 @@ describe('contextMath helpers', () => {
     assert.deepEqual(missing, { branchA: null, branchB: null });
   });
 
+  it('keeps a lone branch_b input on Branch B', () => {
+    const nodes: Node[] = [
+      { id: 'ctx_b', type: 'context_chunk', position: { x: 0, y: 0 }, data: { title: 'Chunk B', content: 'Content B' } },
+    ];
+    const edges: Edge[] = [
+      { id: 'e1', source: 'ctx_b', target: 'diff_1', targetHandle: 'branch_b' },
+    ];
+
+    assert.deepEqual(resolveDiffInputs('diff_1', nodes, edges, null, 'output'), {
+      branchA: null,
+      branchB: { label: 'Chunk B', text: 'Content B' },
+    });
+  });
+
   it('uses linear-memory fallback for oversized diffs without crashing', () => {
     const bigA = `${'alpha '.repeat(350)}OLD_TOKEN ${'omega '.repeat(350)}`;
     const bigB = `${'alpha '.repeat(350)}NEW_TOKEN ${'omega '.repeat(350)}`;

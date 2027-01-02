@@ -22,6 +22,18 @@ export interface StreamInferenceCallbacks {
   onDone?: (payload: StreamDoneEvent) => void;
 }
 
+export class InferenceStreamError extends Error {
+  constructor(public readonly payload: unknown) {
+    const record = typeof payload === 'object' && payload !== null
+      ? payload as Record<string, unknown>
+      : undefined;
+    const message = [record?.message, record?.detail, record?.error, payload]
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    super(message ?? 'Inference stream failed');
+    this.name = 'InferenceStreamError';
+  }
+}
+
 export interface AttributionColorTier {
   tier: 'high' | 'medium' | 'low';
   label: 'High' | 'Medium' | 'Low';
@@ -131,13 +143,22 @@ export async function streamInference(
   const decoder = new TextDecoder();
   let sseBuffer = '';
   let donePayload: StreamDoneEvent | null = null;
+  let reachedEof = false;
 
   const dispatchEvents = (events: ParsedSseEvent[]) => {
     for (const evt of events) {
+      signal?.throwIfAborted();
+      if (evt.event === 'error') {
+        throw new InferenceStreamError(evt.data);
+      }
+      // Only dispatch structured frames. parseSseBuffer deliberately retains
+      // text payloads, but those are not valid start/token/done events.
+      if (typeof evt.data !== 'object' || evt.data === null || Array.isArray(evt.data)) continue;
       if (evt.event === 'start') {
         callbacks.onStart?.(evt.data as StreamStartEvent);
       } else if (evt.event === 'token') {
-        callbacks.onToken?.(evt.data as StreamTokenEvent);
+        const token = evt.data as StreamTokenEvent;
+        if (typeof token.token === 'string') callbacks.onToken?.(token);
       } else if (evt.event === 'done') {
         donePayload = evt.data as StreamDoneEvent;
         callbacks.onDone?.(donePayload);
@@ -147,8 +168,13 @@ export async function streamInference(
 
   try {
     while (true) {
+      signal?.throwIfAborted();
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        reachedEof = true;
+        signal?.throwIfAborted();
+        break;
+      }
 
       sseBuffer += decoder.decode(value, { stream: true });
       const parsed = parseSseBuffer(sseBuffer);
@@ -162,6 +188,11 @@ export async function streamInference(
       dispatchEvents(flushed.events);
     }
   } finally {
+    if (!reachedEof) {
+      // Stop consuming the response on error, callback failure or abort.
+      // A cleanup failure must not replace the original error.
+      await reader.cancel().catch(() => {});
+    }
     try {
       reader.releaseLock();
     } catch {

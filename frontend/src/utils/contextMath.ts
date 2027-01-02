@@ -223,7 +223,9 @@ export function resolveDiffInputs(
   if (incoming.length === 0) return { branchA: null, branchB: null };
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const edgeA = incoming.find((e) => e.targetHandle === 'branch_a') ?? incoming[0];
+  const edgeA =
+    incoming.find((e) => e.targetHandle === 'branch_a') ??
+    (incoming[0].targetHandle !== 'branch_b' ? incoming[0] : undefined);
   const edgeB =
     incoming.find((e) => e.targetHandle === 'branch_b' && e.id !== edgeA?.id) ??
     incoming.find((e) => e.id !== edgeA?.id);

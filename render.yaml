@@ -2,6 +2,9 @@ services:
   - type: web
     name: loom-context-canvas
     runtime: docker
+    # NOTE: Render free tier has no persistent disk at /app/backend/data.
+    # Storage is ephemeral — every restart/redeploy wipes SQLite snapshots,
+    # branches, eval suites, and eval runs (suitable for demos only).
     plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
@@ -15,4 +18,4 @@ services:
       - key: GROQ_DEFAULT_MODEL
         value: llama-3.3-70b-versatile
       - key: LOOM_MOCK_TOKEN_DELAY_MS
-        value: "12"
+        value: "15"

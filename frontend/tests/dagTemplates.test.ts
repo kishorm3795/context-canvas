@@ -41,6 +41,35 @@ describe('DAG starter templates & OpenAI message importer', () => {
     assert.equal(res.edges.length, 5);
   });
 
+  it('uses the last non-empty user message as the prompt regardless of role casing', () => {
+    const result = parseOpenAIMessagesToDag(JSON.stringify([
+      { role: 'user', content: 'Earlier context' },
+      { role: 'User', content: [{ type: 'text', text: '  Latest question  ' }] },
+      { role: 'assistant', content: 'Later answer' },
+    ]));
+    assert.equal(result.error, undefined);
+    assert.deepEqual(
+      result.nodes.filter((node) => node.type === 'prompt_query').map((node) => node.data.content),
+      ['Latest question'],
+    );
+    assert.equal(result.nodes.find((node) => node.id === 'imp_user_0')?.type, 'context_chunk');
+  });
+
+  it('skips empty or non-text user messages when choosing the prompt', () => {
+    for (const content of ['', ' \n\t', { text: 'Not a content array' }, [{ type: 'image_url' }]]) {
+      const result = parseOpenAIMessagesToDag(JSON.stringify([
+        { role: 'user', content: 'Keep this question' },
+        { role: 'user', content },
+      ]));
+      assert.equal(result.error, undefined);
+      assert.deepEqual(
+        result.nodes.filter((node) => node.type === 'prompt_query').map((node) => node.data.content),
+        ['Keep this question'],
+      );
+      assert.equal(result.edges.length, 1);
+    }
+  });
+
   it('rejects malformed or empty payloads cleanly', () => {
     assert.ok(parseOpenAIMessagesToDag('{bad json').error);
     assert.ok(parseOpenAIMessagesToDag('{"foo": 1}').error);

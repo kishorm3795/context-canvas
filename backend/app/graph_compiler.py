@@ -125,10 +125,16 @@ class DAGCompiler:
         sorted_ids: List[str],
         allowed_ids: Optional[Set[str]] = None,
     ) -> Tuple[str, int, float, List[NodeCompilationDetail], List[NodeCompilationDetail], Optional[str]]:
-        system_nodes: List[CanvasNode] = []
-        context_nodes: List[CanvasNode] = []
-        memory_nodes: List[CanvasNode] = []
-        prompt_nodes: List[CanvasNode] = []
+        system_sections: List[str] = []
+        context_sections: List[str] = []
+        memory_sections: List[str] = []
+        prompt_sections: List[str] = []
+        default_titles: Dict[str, str] = {
+            NodeType.SYSTEM: "Persona",
+            NodeType.CONTEXT_CHUNK: "Reference",
+            NodeType.MEMORY_STATE: "Fact",
+            NodeType.PROMPT_QUERY: "prompt_query",
+        }
 
         included_details: List[NodeCompilationDetail] = []
         muted_details: List[NodeCompilationDetail] = []
@@ -143,9 +149,10 @@ class DAGCompiler:
             ntype = node.type
             is_muted = bool(data.get("muted", False))
             raw_content = data.get("content", "")
-            content = raw_content if isinstance(raw_content, str) else str(raw_content or "")
-            raw_title = data.get("title", ntype)
-            title = raw_title if isinstance(raw_title, str) and raw_title else ntype
+            content = "" if raw_content is None else str(raw_content)
+            raw_title = data.get("title")
+            default_title = default_titles.get(ntype, "Reference")
+            title = raw_title if isinstance(raw_title, str) and raw_title else default_title
 
             if ntype in (NodeType.LLM_RUNNER, "llm_runner"):
                 if target_llm_id is None:
@@ -158,7 +165,7 @@ class DAGCompiler:
             # Auto-calculate token count if missing, invalid, or non-positive
             raw_tok = data.get("token_count", 0)
             try:
-                token_count = int(raw_tok) if raw_tok is not None else 0
+                token_count = int(raw_tok) if raw_tok is not None and not isinstance(raw_tok, bool) else 0
             except (TypeError, ValueError):
                 token_count = 0
             if token_count <= 0 and content:
@@ -181,15 +188,13 @@ class DAGCompiler:
             included_details.append(detail)
 
             if ntype in (NodeType.SYSTEM, "system"):
-                system_nodes.append(node)
-            elif ntype in (NodeType.CONTEXT_CHUNK, "context_chunk"):
-                context_nodes.append(node)
+                system_sections.append(f"[SYSTEM DIRECTIVE: {title}]\n{content}")
             elif ntype in (NodeType.MEMORY_STATE, "memory_state"):
-                memory_nodes.append(node)
+                memory_sections.append(f"[MEMORY STATE: {title}]\n{content}")
             elif ntype in (NodeType.PROMPT_QUERY, "prompt_query"):
-                prompt_nodes.append(node)
+                prompt_sections.append(content)
             else:
-                context_nodes.append(node)
+                context_sections.append(f"[CONTEXT CHUNK: {title}]\n{content}")
 
         # Assemble prompt sections following cognitive architecture standards:
         # 1. System / Behavioral Constraints (Pinned)
@@ -198,29 +203,19 @@ class DAGCompiler:
         # 4. Active User Instruction
         sections: List[str] = []
 
-        if system_nodes:
-            sys_text = "\n\n".join(
-                f"[SYSTEM DIRECTIVE: {n.data.get('title', 'Persona')}]\n{n.data.get('content', '')}"
-                for n in system_nodes
-            )
-            sections.append(sys_text)
+        if system_sections:
+            sections.append("\n\n".join(system_sections))
 
-        if context_nodes:
-            ctx_text = "\n\n".join(
-                f"[CONTEXT CHUNK: {n.data.get('title', 'Reference')}]\n{n.data.get('content', '')}"
-                for n in context_nodes
-            )
+        if context_sections:
+            ctx_text = "\n\n".join(context_sections)
             sections.append(f"--- REFERENCE CONTEXT ---\n{ctx_text}\n-------------------------")
 
-        if memory_nodes:
-            mem_text = "\n\n".join(
-                f"[MEMORY STATE: {n.data.get('title', 'Fact')}]\n{n.data.get('content', '')}"
-                for n in memory_nodes
-            )
+        if memory_sections:
+            mem_text = "\n\n".join(memory_sections)
             sections.append(f"--- MEMORY STATE ---\n{mem_text}\n--------------------")
 
-        if prompt_nodes:
-            prompt_text = "\n\n".join(f"{n.data.get('content', '')}" for n in prompt_nodes)
+        if prompt_sections:
+            prompt_text = "\n\n".join(prompt_sections)
             sections.append(f"USER QUERY:\n{prompt_text}")
 
         assembled_prompt = "\n\n".join(sections).strip()

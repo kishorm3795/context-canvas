@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
@@ -9,6 +9,23 @@ import {
 import { useGraphStore } from '../src/store/useGraphStore';
 
 const originalFetch = globalThis.fetch;
+
+function mockFrames(t: TestContext) {
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  const raf = globalThis.requestAnimationFrame;
+  const cancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++id, callback);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (handle) => frames.delete(handle);
+  t.after(() => {
+    globalThis.requestAnimationFrame = raf;
+    globalThis.cancelAnimationFrame = cancel;
+  });
+  return frames;
+}
 
 function makeSseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -213,8 +230,54 @@ describe('useGraphStore Phase 3 streaming, attribution, cleanup & Phase 1/2 cont
     assert.equal(state.lastFallbackReason, 'Ollama unreachable');
   });
 
-  it('stopLLMStream aborts active stream and clears streaming flags', async () => {
-    let sawToken = false;
+  it('publishes one token batch per frame and drains the tail before done', async (t) => {
+    const frames = mockFrames(t);
+    const data = () => useGraphStore.getState().nodes.find((n) => n.id === 'node_llm_1')!.data;
+    let updates = 0;
+    let output = '';
+    t.after(useGraphStore.subscribe(() => {
+      if (data().output !== output) updates++;
+      output = String(data().output);
+    }));
+    const encoder = new TextEncoder();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(c) { source = c; } });
+    globalThis.fetch = async (url) => String(url).endsWith('/api/inference/stream')
+      ? new Response(stream)
+      : makeJsonResponse({});
+    const run = useGraphStore.getState().runLLMStream('node_llm_1');
+    const tokens = Array.from({ length: 2000 }, (_, index) => ({
+      index, token: 'x', inference_mode: 'ollama', logprob: -1, prob: 0.37,
+      is_hallucination_risk: index % 2 === 0,
+    }));
+    const send = (event: string, payload: unknown) =>
+      source.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+    send('start', { inference_mode: 'ollama' });
+    for (const token of tokens) send('token', token);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(updates, 0);
+    assert.equal(frames.size, 1);
+    const [render] = frames.values();
+    frames.clear();
+    render(0);
+    assert.equal(updates, 1);
+    assert.equal(data().output, 'x'.repeat(2000));
+    assert.equal(data().hallucination_count, 1000);
+
+    send('token', { ...tokens[0], index: 2000, kv_cache_id: 'tail' });
+    send('token', { token: '!', inference_mode: 'ollama', is_hallucination_risk: true });
+    send('done', { output: 'final', inference_mode: 'ollama' });
+    source.close();
+    await run;
+    assert.equal(frames.size, 0);
+    assert.equal(data().output, 'final');
+    assert.equal(data().kv_cache_id, 'tail');
+    assert.equal(data().hallucination_count, 1001);
+    assert.equal((data().token_logprobs as unknown[]).length, 2001);
+  });
+
+  it('stopLLMStream drains pending text and cancels the scheduled frame', async (t) => {
+    const frames = mockFrames(t);
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const encoder = new TextEncoder();
       const signal = init?.signal;
@@ -226,7 +289,6 @@ describe('useGraphStore Phase 3 streaming, attribution, cleanup & Phase 1/2 cont
                 'event: token\ndata: {"token":"Partial ","index":0,"elapsed_ms":5,"inference_mode":"ollama"}\n\n'
             )
           );
-          sawToken = true;
           signal?.addEventListener('abort', () => {
             try {
               controller.error(new DOMException('Aborted', 'AbortError'));
@@ -243,22 +305,38 @@ describe('useGraphStore Phase 3 streaming, attribution, cleanup & Phase 1/2 cont
     }) as typeof fetch;
 
     const runPromise = useGraphStore.getState().runLLMStream('node_llm_1');
-    // Wait until initial chunk is enqueued and parsed
-    for (let i = 0; i < 30; i++) {
-      if (sawToken && useGraphStore.getState().nodes.find((n) => n.id === 'node_llm_1')?.data.output === 'Partial ') {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(frames.size, 1);
     assert.equal(Boolean(useGraphStore.getState().streamingNodeIds['node_llm_1']), true);
 
     useGraphStore.getState().stopLLMStream('node_llm_1');
     await runPromise;
+    assert.equal(frames.size, 0);
 
     const state = useGraphStore.getState();
     const llmNode = state.nodes.find((n) => n.id === 'node_llm_1')!;
     assert.equal(Boolean(state.streamingNodeIds['node_llm_1']), false);
+    assert.equal(llmNode.data.output, 'Partial ');
     assert.equal(llmNode.data.is_streaming, false);
+  });
+
+  it('records an edit while a diff is pending but skips the diff result', async () => {
+    const store = useGraphStore.getState();
+    const diffId = store.addNode('diff_fork');
+    const response = Promise.withResolvers<Response>();
+    globalThis.fetch = async () => response.promise;
+    const before = useGraphStore.temporal.getState().pastStates.length;
+
+    const pending = store.syncAndDiffNode(diffId);
+    store.updateNodeData('node_prompt_1', { content: 'Edited during request' });
+    assert.equal(useGraphStore.temporal.getState().pastStates.length, before + 1);
+    response.resolve(makeJsonResponse({ token_delta: 3 }));
+    await pending;
+
+    const diff = useGraphStore.getState().nodes.find((n) => n.id === diffId);
+    assert.equal(diff?.data.token_delta, 3);
+    assert.equal(useGraphStore.temporal.getState().pastStates.length, before + 1);
+    assert.equal(useGraphStore.temporal.getState().isTracking, true);
   });
 
   it('runAttribution omits baseline_output, updates upstream nodes/edges, and zeros muted nodes', async () => {
@@ -363,8 +441,10 @@ describe('useGraphStore Phase 3 streaming, attribution, cleanup & Phase 1/2 cont
       });
     }) as typeof fetch;
 
+    const before = useGraphStore.temporal.getState().pastStates.length;
     await useGraphStore.getState().runAttribution('node_llm_1');
 
+    assert.equal(useGraphStore.temporal.getState().pastStates.length, before);
     assert.ok(capturedBody !== null);
     assert.equal('baseline_output' in capturedBody && capturedBody.baseline_output !== undefined, false);
 
@@ -420,6 +500,27 @@ describe('useGraphStore Phase 3 streaming, attribution, cleanup & Phase 1/2 cont
     assert.equal(editedPrompt.data.attribution_score, undefined);
     assert.deepEqual(editedPrompt.data.token_attention, []);
     assert.deepEqual(editedPrompt.data.token_highlights, []);
+  });
+
+  it('clears the compile indicator on reset without letting a stale response end the next compile', async () => {
+    const pending: Array<(response: Response) => void> = [];
+    globalThis.fetch = () => new Promise<Response>((resolve) => pending.push(resolve));
+
+    const first = useGraphStore.getState().compileGraph();
+    assert.equal(useGraphStore.getState().isCompiling, true);
+    useGraphStore.getState().resetGraph();
+    assert.equal(useGraphStore.getState().isCompiling, false);
+
+    const second = useGraphStore.getState().compileGraph();
+    pending[0](makeJsonResponse({ assembled_prompt: 'stale', total_context_tokens: 11 }));
+    await first;
+    assert.equal(useGraphStore.getState().isCompiling, true);
+    assert.equal(useGraphStore.getState().compileResult, null);
+
+    pending[1](makeJsonResponse({ assembled_prompt: 'current', total_context_tokens: 22 }));
+    await second;
+    assert.equal(useGraphStore.getState().isCompiling, false);
+    assert.equal(useGraphStore.getState().compileResult?.assembled_prompt, 'current');
   });
 
   it('preserves Phase 1/2 compileGraph, forkNode, deleteNode, and resetGraph continuity', async () => {
