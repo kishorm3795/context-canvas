@@ -4,7 +4,13 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
     environment:
       PORT: "8000"
       LOOM_DB_PATH: /app/backend/data/loom_ledger.db
@@ -15,6 +21,10 @@ services:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_DEFAULT_MODEL: ${GROQ_DEFAULT_MODEL:-llama-3.3-70b-versatile}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LOOM_RATE_LIMIT_PER_MIN: ${LOOM_RATE_LIMIT_PER_MIN:-60}
+      OLLAMA_CONNECT_TIMEOUT_SECONDS: ${OLLAMA_CONNECT_TIMEOUT_SECONDS:-1.5}
+      OLLAMA_READ_TIMEOUT_SECONDS: ${OLLAMA_READ_TIMEOUT_SECONDS:-30.0}
+      LLAMA_GGUF_PATH: ${LLAMA_GGUF_PATH:-}
       LOOM_MOCK_TOKEN_DELAY_MS: ${LOOM_MOCK_TOKEN_DELAY_MS:-15}
     volumes:
       - loom_data:/app/backend/data
