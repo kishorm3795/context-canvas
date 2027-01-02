@@ -4,6 +4,24 @@ import assert from 'node:assert/strict';
 import { buildCodeSnippet } from '../src/utils/codeExport';
 
 describe('codeExport snippet generator', () => {
+  it('preserves JSON examples inside Python string literals at any nesting depth', () => {
+    const prompt = '示例\n{"ok": true, "done": false, "value": null}';
+    for (const model of ['llama3.2:1b', 'gemini-2.5-flash', 'groq:example']) {
+      const python = buildCodeSnippet('python', prompt, model);
+      assert.ok(python.includes(JSON.stringify(prompt)), model);
+    }
+    assert.match(buildCodeSnippet('python', prompt), /"stream": False/);
+  });
+
+  it('uses the same Groq model and authentication for mixed-case prefixes', () => {
+    for (const format of ['curl', 'python', 'typescript'] as const) {
+      const snippet = buildCodeSnippet(format, 'Hi', 'GROQ:MyModel');
+      assert.equal(snippet, buildCodeSnippet(format, 'Hi', 'groq:MyModel'));
+      assert.ok(snippet.includes('"model": "MyModel"'));
+      assert.ok(snippet.includes('GROQ_API_KEY'));
+    }
+  });
+
   it('returns raw prompt unchanged for prompt format', () => {
     assert.equal(buildCodeSnippet('prompt', 'Hello world', 'llama3.2:1b'), 'Hello world');
   });

@@ -118,6 +118,8 @@ docker run -p 8000:8000 -v loom_data:/app/backend/data -e GEMINI_API_KEY="your_k
 ```
 Includes a pre-configured [render.yaml](render.yaml) Blueprint, [docker-compose.yml](docker-compose.yml), and multi-stage non-root [Dockerfile](Dockerfile) for single-service deployment.
 
+> **Render free tier storage note:** The `render.yaml` Blueprint uses `plan: free` with no persistent disk mounted at `/app/backend/data`. Storage is ephemeral—every restart or redeploy wipes all SQLite snapshots, branches, eval suites, and eval runs (suitable for demos only). For persistent storage, attach a disk or deploy with `docker compose` (which mounts the `loom_data` volume).
+
 > **Security note:** Do not expose an unauthenticated deployment backed by paid cloud API keys to the public internet without upstream auth and rate limiting. See [SECURITY.md](SECURITY.md).
 
 ## Keyboard Shortcuts

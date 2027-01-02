@@ -36,7 +36,7 @@ export function formatShortTimestamp(iso?: string | null): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toISOString().replace('T', ' ').slice(5, 16);
+  return `${parsed.toISOString().replace('T', ' ').slice(5, 16)} UTC`;
 }
 
 export interface TimelineNodeLayout {
@@ -170,8 +170,20 @@ export function buildLocalTimelineFallback(
   workspaceId = 'ws_01',
   branchFilter: string | null = null
 ): SnapshotTimelineResponse {
-  // Incoming snapshots from /api/snapshots are newest-first; reverse for oldest-first
-  const ordered = [...snapshots].reverse();
+  // Sort snapshots oldest-first, using reversed input order for ties or invalid dates.
+  const ordered = snapshots
+    .map((snapshot, index) => ({ snapshot, index }))
+    .sort((a, b) => {
+      const aTime = Date.parse(a.snapshot.timestamp);
+      const bTime = Date.parse(b.snapshot.timestamp);
+
+      if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+        return aTime - bTime;
+      }
+
+      return b.index - a.index;
+    })
+    .map(({ snapshot }) => snapshot);
   const byId = new Map(ordered.map((s) => [s.snapshot_id, s]));
   const childrenMap = new Map<string, string[]>();
   for (const snap of ordered) {
@@ -187,7 +199,7 @@ export function buildLocalTimelineFallback(
   if (ordered.some((s) => s.branch_name === 'main')) {
     laneMap.set('main', 0);
   }
-  let nextLane = laneMap.has('main') ? 1 : 0;
+  let nextLane = 1;
   for (const snap of ordered) {
     if (!laneMap.has(snap.branch_name)) {
       laneMap.set(snap.branch_name, nextLane++);

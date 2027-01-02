@@ -4,10 +4,12 @@ import asyncio
 import json
 import os
 import sqlite3
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.graph_compiler import DAGCompiler
 from app.schemas import (
@@ -56,17 +58,25 @@ class SQLiteLedger:
         resolved = db_path or os.environ.get("LOOM_DB_PATH") or DEFAULT_DB_PATH
         self.db_path = Path(resolved)
         self._wal_ready = False
+        self._wal_lock = threading.Lock()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=15000;")
-        if not self._wal_ready:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            self._wal_ready = True
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=15000;")
+            with self._wal_lock:
+                if not self._wal_ready:
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    self._wal_ready = True
+            conn.execute("PRAGMA foreign_keys=ON;")
+            # Preserve sqlite3's commit/rollback semantics and close even on failure.
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db_sync(self) -> None:
         with self._connect() as conn:

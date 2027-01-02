@@ -145,3 +145,96 @@ def test_dag_compiler_excludes_diff_fork_and_computes_branch_subgraphs():
     targeted = DAGCompiler(nodes=nodes, edges=edges, max_context_limit=4096, target_id="llm_b").compile()
     assert targeted.total_context_tokens == 5 + 12
     assert "Audit Fact" not in targeted.assembled_prompt
+
+
+def test_compiler_uses_normalized_node_text_in_full_and_branch_prompts():
+    nodes = [
+        CanvasNode(
+            id="sys",
+            type="system",
+            position=Position(x=0, y=0),
+            data={"title": None, "content": None},
+        ),
+        CanvasNode(
+            id="ctx",
+            type="context_chunk",
+            position=Position(x=0, y=100),
+            data={"title": 123, "content": None},
+        ),
+        CanvasNode(
+            id="mem",
+            type="memory_state",
+            position=Position(x=0, y=200),
+            data={"title": "", "content": None},
+        ),
+        CanvasNode(
+            id="query",
+            type="prompt_query",
+            position=Position(x=0, y=300),
+            data={"content": None},
+        ),
+        CanvasNode(id="runner", type="llm_runner", position=Position(x=300, y=0), data={}),
+    ]
+    edges = [CanvasEdge(id=f"e-{node.id}", source=node.id, target="runner") for node in nodes[:-1]]
+    result = DAGCompiler(nodes=nodes, edges=edges).compile()
+
+    expected = (
+        "[SYSTEM DIRECTIVE: Persona]\n\n\n"
+        "--- REFERENCE CONTEXT ---\n[CONTEXT CHUNK: Reference]\n\n-------------------------\n\n"
+        "--- MEMORY STATE ---\n[MEMORY STATE: Fact]\n\n--------------------\n\n"
+        "USER QUERY:"
+    )
+    for compiled in (result, result.branch_compilations["runner"]):
+        assert compiled.assembled_prompt == expected
+        assert compiled.total_context_tokens == 0
+        assert [detail.title for detail in compiled.nodes_included] == [
+            "Persona",
+            "Reference",
+            "Fact",
+            "prompt_query",
+        ]
+
+
+def test_compiler_recalculates_boolean_token_counts_but_keeps_valid_count():
+    text = "Count the tokens in this context."
+    nodes = [
+        CanvasNode(
+            id="true",
+            type="context_chunk",
+            position=Position(x=0, y=0),
+            data={"title": "True count", "content": text, "token_count": True},
+        ),
+        CanvasNode(
+            id="false",
+            type="context_chunk",
+            position=Position(x=0, y=100),
+            data={"title": "False count", "content": text, "token_count": False},
+        ),
+        CanvasNode(
+            id="valid",
+            type="prompt_query",
+            position=Position(x=0, y=200),
+            data={"title": "Valid count", "content": "Repeat verbatim.", "token_count": 7},
+        ),
+    ]
+    result = DAGCompiler(nodes=nodes, edges=[]).compile()
+    estimated = estimate_token_count(text)
+    assert [detail.token_count for detail in result.nodes_included] == [estimated, estimated, 7]
+    assert result.total_context_tokens == 2 * estimated + 7
+    assert "Repeat verbatim." in result.assembled_prompt
+
+
+def test_compiler_preserves_non_null_content_and_estimates_what_it_renders():
+    values = (0, False, "None")
+    nodes = [
+        CanvasNode(
+            id=str(i),
+            type="prompt_query",
+            position=Position(x=0, y=i * 100),
+            data={"content": value},
+        )
+        for i, value in enumerate(values)
+    ]
+    result = DAGCompiler(nodes=nodes, edges=[]).compile()
+    assert result.assembled_prompt == "USER QUERY:\n0\n\nFalse\n\nNone"
+    assert result.total_context_tokens == sum(estimate_token_count(str(value)) for value in values)
