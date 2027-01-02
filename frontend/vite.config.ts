@@ -2,7 +2,18 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    // Coverage counters are added only for test runs (see playwright.config.ts). Babel sees
+    // the code as written, so imports and closing braces are not counted.
+    react({
+      babel: {
+        plugins:
+          process.env.COVERAGE === 'true'
+            ? [['istanbul', { include: ['src/**'], extension: ['.ts', '.tsx'] }]]
+            : [],
+      },
+    }),
+  ],
   build: {
     rollupOptions: {
       output: {

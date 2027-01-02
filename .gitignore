@@ -11,3 +11,8 @@ __pycache__/
 *.sqlite3
 .env
 .env.local
+
+# Playwright
+test-results/
+playwright-report/
+monocart-report/
